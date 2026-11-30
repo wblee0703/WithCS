@@ -653,17 +653,21 @@ class TroubleLog(db.Model):
     is_shared = db.Column(db.Boolean, default=False)     # [추가] Home 'Trouble 이슈 공유' 카드에 공유 여부
     shared_by = db.Column(db.String(100), default='')   # [추가] 공유한 사람
     shared_at = db.Column(db.String(30), default='')    # [추가] 공유 일시 (KST, YYYY-MM-DD HH:MM)
+    edit_until = db.Column(db.BigInteger, default=0)    # [추가] [수정] 후 수정 가능 종료 시각 (epoch ms, 0 = 잠김)
+    edit_by = db.Column(db.String(100), default='')     # [추가] [수정]을 누른 관리자
+    registered_by = db.Column(db.String(100), default='')  # [추가] Trouble 등록한 사람 (등록 후 수정은 관리자 이상만)
+    registered_at = db.Column(db.String(30), default='')   # [추가] Trouble 등록 일시 (KST)
     category = db.Column(db.String(20), default='')     # [추가] 구분: '' = 위드온 등록 장비(비정기 작업 연동), 'etc' = 기타 이슈(장비 미연동)
 
 # [추가] Trouble 완료 여부(status): 발생 일시가 없으면 '미기록', 있으면 '조치중' / '조치완료'
 # - requested: Trouble 상세 정보에서 선택한 완료 여부, current: 저장되어 있던 값 (이전 '기록완료'는 그대로 유지)
 SHEET_IMG_PREFIXES = ('data:image/png;base64,', 'data:image/jpeg;base64,')
-SHEET_IMG_MAX_BYTES = 500 * 1024             # 이미지 1장 최대 500KB
+SHEET_IMG_MAX_BYTES = 1024 * 1024            # [수정] 이미지 1장 최대 1MB
 SHEET_IMG_MAX_PER_FIELD = 5                   # 칸당 최대 5장
 SHEET_IMG_MAX_TOTAL_BYTES = 10 * 1024 * 1024  # 시트 전체 최대 10MB
 
 def _clean_sheet_images(images):
-    """[추가] 붙여넣은 이미지: PNG/JPG만, 1장 500KB·칸당 5장·전체 10MB 이내만 저장"""
+    """[추가] 붙여넣은 이미지: PNG/JPG만, 1장 1MB·칸당 5장·전체 10MB 이내만 저장"""
     if not isinstance(images, dict):
         return {}
     out, total = {}, 0
@@ -698,6 +702,16 @@ def normalize_sheet_data(val):
             val['images'] = _clean_sheet_images(val.get('images'))
         return json.dumps(val, ensure_ascii=False)
     return ''
+
+def etc_display_status(t):
+    """[추가] Trouble 상태: 등록 전 '작성중' / 등록 후 '조치중' / [완료] 후 '조치완료'"""
+    if not (getattr(t, 'registered_at', '') or ''):
+        return '작성중'
+    return resolve_etc_status(t.status)
+
+def resolve_etc_status(value):
+    """[추가] 기타 이슈 완료 여부: 조치완료(예전 '기록완료' 포함) / 그 외 조치중"""
+    return '조치완료' if str(value or '').strip() in ('조치완료', '기록완료') else '조치중'
 
 def resolve_trouble_status(occur_date, requested=None, current=None):
     if not (occur_date and str(occur_date).strip() not in ('', '-')):
@@ -762,6 +776,8 @@ class TrackingReport(db.Model):
     symptom = db.Column(db.Text, default='')     # 증상
     cause = db.Column(db.Text, default='')       # 추정 원인
     action = db.Column(db.Text, default='')      # 조치사항
+    edit_until = db.Column(db.BigInteger, default=0)    # [추가] [수정] 후 수정 가능 종료 시각 (epoch ms, 0 = 잠김)
+    edit_by = db.Column(db.String(100), default='')     # [추가] [수정]을 누른 관리자
     final_symptom = db.Column(db.Text, default='')  # [정상화 완료] 최종 증상
     final_cause = db.Column(db.Text, default='')    # [정상화 완료] 최종 원인
     final_action = db.Column(db.Text, default='')   # [정상화 완료] 최종 조치사항
@@ -813,7 +829,10 @@ class TrackingReport(db.Model):
             'createdBy': self.created_by or '',
             'updatedBy': self.updated_by or '',
             'createdAt': to_kst(self.created_at),
-            'updatedAt': to_kst(self.updated_at)
+            'updatedAt': to_kst(self.updated_at),
+            # [추가] 수정 가능 시간 (지났으면 0)
+            'editUntilMs': int(self.edit_until or 0) if int(self.edit_until or 0) > int(time.time() * 1000) else 0,
+            'editBy': self.edit_by or ''
         }
 
 # [추가] AI 챗봇 대화 기록 모델 (ChatHistory)
@@ -1029,7 +1048,8 @@ def ensure_tracking_report_columns():
     for col, typ in [('parts_items', 'TEXT'), ('discussion_person', "VARCHAR(100) DEFAULT ''"), ('due_date', "VARCHAR(10) DEFAULT ''"),
                      ('cause', 'TEXT'),  # [추가] 추정 원인
                      ('final_symptom', 'TEXT'), ('final_cause', 'TEXT'), ('final_action', 'TEXT'),  # [추가] 정상화 완료 최종 내용
-                     ('closed_by', "VARCHAR(100) DEFAULT ''"), ('closed_at', 'DATETIME')]:
+                     ('closed_by', "VARCHAR(100) DEFAULT ''"), ('closed_at', 'DATETIME'),
+                     ('edit_until', 'BIGINT DEFAULT 0'), ('edit_by', "VARCHAR(100) DEFAULT ''")]:  # [추가] 30분 수정
         try:
             db.session.execute(text(f'ALTER TABLE tracking_report ADD COLUMN {col} {typ}'))
             db.session.commit()
@@ -1640,7 +1660,8 @@ def api_get_equipment_list():
                 'model_abbr': abbr,
                 'building': eq.building or '',
                 'floor': eq.floor or '',
-                'detail_loc': eq.detail_loc or ''
+                'detail_loc': eq.detail_loc or '',
+                'delivery_date': eq.delivery_date or ''  # [추가] 기타 이슈 장비 선택 시 납품연도 자동 입력
             })
         return jsonify(result)
     except Exception as e:
@@ -2738,6 +2759,48 @@ def _usage_build_work(log, eq_map, site_group_map):
     }
 
 
+def site_admin_denied(group):
+    """[권한] 사업장 단위 관리 권한: 최종관리자는 전체, 관리자는 본인 계정 사업장(구분)만,
+    일반 계정·사업장 미지정(전체 사업장) 관리자는 불가"""
+    if session.get('role') == 'superadmin':
+        return False
+    if session.get('role') != 'admin':
+        return True
+    me = db.session.get(User, session.get('user_id'))
+    my_site = ((me.site if me else '') or '').strip()
+    if not my_site or my_site in ('전체', '구분없음', 'None', 'null'):
+        return True
+    return (group or '').strip() != my_site
+
+
+def equip_site_group(equip_id, site_group_map=None):
+    """[권한] 등록 장비의 사업장 구분 (ADMIN 사업장 정보의 구분, 없으면 기타사업장). 등록 장비가 아니면 None"""
+    eq = db.session.get(Equipment, equip_id) if equip_id else None
+    site_name = eq.site_name if eq else ''
+    if not eq:
+        # 장비 ID('사업장::...')만 있는 경우 앞의 사업장으로 확인
+        site_name = str(equip_id or '').split('::')[0].strip() if '::' in str(equip_id or '') else ''
+        if not site_name or not db.session.get(Site, site_name):
+            return None
+    if site_group_map is not None:
+        return site_group_map.get(site_name or '') or '기타사업장'
+    s = db.session.get(Site, site_name) if site_name else None
+    return (s.group if s and s.group else '') or '기타사업장'
+
+
+def site_manage_denied_message(equip_id, what):
+    """[권한] Trouble·Tracking [수정]/[완료]/[정상화 완료]
+    - 관리자 이상만, 등록 장비면 해당 사업장 관리자(최종관리자는 전체)만
+    - 등록 장비와 연결되지 않은 직접입력은 관리자 이상이면 누구나
+    거부 사유 문구, 허용이면 None"""
+    if session.get('role') not in ('admin', 'superadmin'):
+        return f"{what}은(는) 관리자 이상만 할 수 있습니다."
+    group = equip_site_group(equip_id)
+    if group is not None and site_admin_denied(group):
+        return f"{what}은(는) 해당 사업장({group}) 관리자만 할 수 있습니다."
+    return None
+
+
 def _usage_group_denied(group):
     """물품 관리 현황 수정 권한과 동일: 최종관리자는 전체, 관리자는 본인 계정 사업장만"""
     if session.get('role') == 'superadmin':
@@ -3316,6 +3379,9 @@ def save_tracking_report():
         if not report:
             report = TrackingReport(equip_id=equip_id, family_id=family_id, created_by=writer)
             db.session.add(report)
+        elif int(report.edit_until or 0) <= int(time.time() * 1000):
+            # [추가] 작성된 레포트는 관리자가 [수정]을 눌러 연 30분 동안만 저장 가능 (그 동안은 일반 계정도 가능)
+            return jsonify({"status": "fail", "message": "레포트는 [수정]을 눌러 수정 가능한 상태에서만 저장할 수 있습니다. (관리자)"}), 403
 
         report.site_name = clip(payload.get('siteName'), 100)
         report.equip_key = clip(payload.get('equipKey'), 200)
@@ -3360,6 +3426,37 @@ def save_tracking_report():
         app.logger.error(f"Failed to save tracking report: {e}")
         return jsonify({"status": "fail", "message": "Tracking 레포트 저장 중 오류가 발생했습니다."}), 500
 
+@app.route('/api/tracking/report/edit', methods=['POST'])
+@login_required
+def tracking_report_edit_window():
+    """[추가] 레포트 30분 수정: start(관리자 이상) / end(누구나 - 수정완료)"""
+    payload = request.json or {}
+    equip_id = str(payload.get('equipId') or '').strip()
+    family_id = str(payload.get('familyId') or '').strip()
+    action = str(payload.get('action') or '')
+    report = TrackingReport.query.filter_by(equip_id=equip_id, family_id=family_id).first() if equip_id and family_id else None
+    if not report:
+        return jsonify({"status": "fail", "message": "레포트를 찾을 수 없습니다."}), 404
+    user = db.session.get(User, session.get('user_id'))
+    writer = (user.name if user and user.name else session.get('user_id')) or ''
+    try:
+        if action == 'start':
+            denied = site_manage_denied_message(report.equip_id, '[수정]')  # [수정] 해당 사업장 관리자만
+            if denied:
+                return jsonify({"status": "fail", "message": denied}), 403
+            report.edit_until = int(time.time() * 1000) + 30 * 60 * 1000
+            report.edit_by = writer
+        elif action == 'end':
+            report.edit_until = 0
+        else:
+            return jsonify({"status": "fail", "message": "알 수 없는 요청입니다."}), 400
+        db.session.commit()
+        return jsonify({"status": "success", "report": report.to_dict()})
+    except Exception as e:
+        db.session.rollback()
+        app.logger.error(f"Tracking report edit window error: {e}")
+        return jsonify({"status": "fail", "message": "처리 중 오류가 발생했습니다."}), 500
+
 @app.route('/api/tracking/report/final', methods=['POST'])
 @login_required
 def save_tracking_report_final():
@@ -3369,6 +3466,9 @@ def save_tracking_report_final():
     family_id = str(payload.get('familyId') or '').strip()
     if not equip_id or not family_id:
         return jsonify({"status": "fail", "message": "장비 또는 작업 정보가 올바르지 않습니다."}), 400
+    denied = site_manage_denied_message(equip_id, '정상화 완료')  # [추가] 해당 사업장 관리자만
+    if denied:
+        return jsonify({"status": "fail", "message": denied}), 403
 
     def clip(v, n=5000):
         return str(v or '')[:n]
@@ -3401,7 +3501,9 @@ def save_tracking_report_final():
 @app.route('/api/tracking/report', methods=['DELETE'])
 @admin_required
 def delete_tracking_report():
-    """[Tracking 초기화] 작업 패밀리의 레포트 삭제 (없으면 그대로 성공 처리) - 관리자 이상"""
+    """[Tracking 초기화] 작업 패밀리의 레포트 삭제 (없으면 그대로 성공 처리) - [수정] 최종 관리자만"""
+    if session.get('role') != 'superadmin':
+        return jsonify({"status": "fail", "message": "Tracking 초기화는 최종 관리자만 할 수 있습니다."}), 403
     payload = request.json or {}
     equip_id = str(payload.get('equipId') or '').strip()
     family_id = str(payload.get('familyId') or '').strip()
@@ -5088,7 +5190,9 @@ def reassign_child_extra_works(equip_id, deleted_ids):
             continue
 
         # 삭제 대상 최초 작업의 기존 TroubleLog 조회
-        old_trouble = TroubleLog.query.filter_by(id=d_id_str).first()
+        # [수정] 작성된 Trouble Report(category='etc')는 작업을 지워도 그대로 보관
+        old_trouble = TroubleLog.query.filter(TroubleLog.id == d_id_str,
+                                              db.func.coalesce(TroubleLog.category, '') != 'etc').first()
 
         # 삭제 대상 항목 ID를 original_log_id로 가지고 있는 자식 작업들 조회 (조치일/예정일/ID 순 정렬)
         children = LogItem.query.filter(
@@ -5651,142 +5755,9 @@ def history_transaction():
                 LogItem.query.filter(LogItem.id.in_(actual_log_deletes)).delete(synchronize_session=False)
                 reassign_child_extra_works(equip_id, actual_log_deletes)
 
-        # 비정기 작업(type == '비정기') 등록/수정 시 status와 관계없이 무조건 TroubleLog 연동
-        non_regular_in_session = LogItem.query.filter(
-            LogItem.equip_id == equip_id,
-            db.func.trim(LogItem.type) == '비정기'
-        ).all()
-
-        all_log_ids = {str(l.id) for l in LogItem.query.filter_by(equip_id=equip_id).all()}
-        trouble_logs_map = {str(t.id): t for t in TroubleLog.query.filter_by(equip_id=equip_id).all() if (t.category or '') != 'etc'}
-        
-        parent_logs = {}
-        child_logs_map = {}
-
-        for nl in non_regular_in_session:
-            nl_id = str(nl.id)
-            orig_id = str(getattr(nl, 'original_log_id', '') or '').strip()
-            if orig_id in ('None', '-'):
-                orig_id = ''
-
-            # orig_id가 존재하고 부모 레코드가 실제로 존재하며 orig_id != nl_id 인 경우에만 추가작업(자식)으로 분류
-            if orig_id and orig_id in all_log_ids and orig_id != nl_id:
-                if orig_id not in child_logs_map:
-                    child_logs_map[orig_id] = []
-                child_logs_map[orig_id].append(nl)
-                # 추가작업의 TroubleLog 독립 레코드는 제거
-                TroubleLog.query.filter_by(id=nl_id).delete(synchronize_session=False)
-            else:
-                # 원본 작업 (TroubleLog에 1:1 필수 기록 대상)
-                parent_logs[nl_id] = nl
-
-        def clean_log_text(raw_val):
-            if not raw_val:
-                return ""
-            val_str = str(raw_val).strip()
-            if not val_str or val_str == '-':
-                return ""
-            if val_str.startswith('{') and val_str.endswith('}'):
-                try:
-                    parsed = json.loads(val_str)
-                    parts = []
-                    for key in ['situation', 'symptom', 'cause', 'action', 'measure', 'prevention', 'prevent', 'trouble_memo']:
-                        v = str(parsed.get(key, '') or '').strip()
-                        if v and v != '-':
-                            parts.append(v)
-                    if parts:
-                        return "\n".join(parts)
-                except Exception:
-                    pass
-            return val_str
-
-        # [추가] 작업 완료된 비정기 작업의 트러블 상황: 내용(점검 항목)을 " - 항목" 형식으로, 내용이 없으면 세부 구분3
-        def build_trouble_situation(log_obj):
-            raw = str(log_obj.content or '').strip()
-            items = []
-            if raw and raw != '-' and not (raw.startswith('{') or raw.startswith('[')):
-                items = [x.strip() for x in raw.split(',') if x.strip() and x.strip() != '-']
-            if not items:
-                dt3 = str(getattr(log_obj, 'detail_type3', '') or '').strip()
-                if dt3 and dt3 != '-':
-                    items = [dt3]
-            return chr(10).join(f" - {x}" for x in items)
-
-        def fill_trouble_from_completed_log(t_obj, log_obj):
-            # 이번에 새로 작업 완료된 작업만 대상 (이전에 완료·작성된 이력은 그대로 유지)
-            if str(log_obj.id) not in newly_completed_ids:
-                return
-            if str(log_obj.status or '').strip() in ('작업예정', '연기됨'):
-                return
-            # Trouble 상세 정보에서 직접 입력한 값은 유지하고, 비어 있는 항목만 자동 입력
-            if not str(t_obj.situation or '').strip():
-                t_obj.situation = build_trouble_situation(log_obj)
-            if not str(t_obj.symptom or '').strip() and str(log_obj.symptom or '').strip():
-                t_obj.symptom = str(log_obj.symptom).strip()
-            if not str(t_obj.cause or '').strip() and str(log_obj.cause or '').strip():
-                t_obj.cause = str(log_obj.cause).strip()
-            if not str(t_obj.measure or '').strip() and str(log_obj.action or '').strip():
-                t_obj.measure = str(log_obj.action).strip()
-
-        for p_id, p_log in parent_logs.items():
-            t_item = trouble_logs_map.get(p_id)
-            
-            # 최초 및 추가작업 내용을 요청된 양식(<최초> (날짜 / 작업자))으로 통합 구성
-            blocks = []
-            p_date = str(p_log.date or p_log.scheduled_date or '').strip()[:10] or '미기록'
-            p_worker = str(p_log.worker or '').strip() or '미지정'
-            p_text = clean_log_text(p_log.memo or p_log.content)
-
-            if p_text:
-                blocks.append(f"<최초> ({p_date} / {p_worker})\n{p_text}")
-            else:
-                blocks.append(f"<최초> ({p_date} / {p_worker})")
-
-            children = child_logs_map.get(p_id, [])
-            for idx, c_log in enumerate(children, 1):
-                c_date = str(c_log.date or c_log.scheduled_date or '').strip()[:10] or '미기록'
-                c_worker = str(c_log.worker or '').strip() or '미지정'
-                c_text = clean_log_text(c_log.memo or c_log.content)
-                if c_text:
-                    blocks.append(f"<추가{idx}> ({c_date} / {c_worker})\n{c_text}")
-                else:
-                    blocks.append(f"<추가{idx}> ({c_date} / {c_worker})")
-
-            combined_details_str = "\n\n".join(blocks)
-
-            if not t_item:
-                t_item = TroubleLog(
-                    id=p_id,
-                    equip_id=p_log.equip_id,
-                    occur_date='',
-                    action_date=p_log.date or p_log.scheduled_date or '',
-                    type='비정기',
-                    detail_type=p_log.detail_type or '',
-                    detail_type2=getattr(p_log, 'detail_type2', '') or '',
-                    detail_type3=getattr(p_log, 'detail_type3', '') or '',
-                    trouble_details=combined_details_str,
-                    status='미기록',
-                    image_data=getattr(p_log, 'image_data', '')
-                )
-                db.session.add(t_item)
-                trouble_logs_map[p_id] = t_item
-            else:
-                t_item.type = '비정기'
-                t_item.detail_type = p_log.detail_type or ''
-                t_item.detail_type2 = getattr(p_log, 'detail_type2', '') or ''
-                t_item.detail_type3 = getattr(p_log, 'detail_type3', '') or ''
-                t_item.action_date = p_log.date or p_log.scheduled_date or t_item.action_date
-                if combined_details_str:
-                    t_item.trouble_details = combined_details_str
-                t_item.status = resolve_trouble_status(t_item.occur_date, None, t_item.status)
-                t_item.image_data = getattr(p_log, 'image_data', '') or t_item.image_data
-
-            fill_trouble_from_completed_log(t_item, p_log)
-
-        # [유령데이터 방지] parent_logs에 속하지 않는 장비 내 잔재 고아(Orphan) TroubleLog 유령 레코드 완전 제거
-        for t_id in list(trouble_logs_map.keys()):
-            if t_id not in parent_logs:
-                TroubleLog.query.filter_by(id=t_id).delete(synchronize_session=False)
+        # [수정] 비정기 작업 → Trouble 이력 자동 생성·동기화 중지
+        #  - Trouble 이력 관리는 직접 작성한 Trouble Report만 표시 (작업은 '장비 작업 불러오기'로 가져옴)
+        #  - 작업 이력(maint_log)은 여기서 그대로 저장됨
 
         db.session.commit()
         # [추가] 클라이언트 캐시 갱신용 마지막 등록/수정자 정보
@@ -6277,6 +6248,52 @@ def get_trouble_list():
     return jsonify({"status": "success", "data": final_result})
 
 
+# [추가] 기타 이슈 '장비 작업 불러오기': 운영관리에서 완료 처리된 작업 목록 (최근순, 이미지 제외)
+@app.route('/api/trouble/works', methods=['GET'])
+@login_required
+def get_trouble_done_works():
+    try:
+        from sqlalchemy.orm import defer
+        limit = max(50, min(int(request.args.get('limit', 1000) or 1000), 3000))
+        logs = LogItem.query.options(defer(LogItem.image_data)) \
+            .filter(db.func.coalesce(LogItem.status, '') != '작업예정') \
+            .order_by(LogItem.date.desc(), LogItem._unique_id.desc()).limit(limit).all()
+        equips = {eq.id: eq for eq in Equipment.query.all()}
+        try:
+            abbr_map = {m.name: (m.abbr or m.name) for m in EquipmentModel.query.all()}
+        except Exception:
+            abbr_map = {}
+        out = []
+        for l in logs:
+            eq = equips.get(l.equip_id)
+            out.append({
+                "id": l.id or '',
+                "equip_id": l.equip_id or '',
+                "has_equip": bool(eq),
+                "date": (l.date or l.scheduled_date or '')[:10],
+                "site": (eq.site_name if eq else '') or '',
+                "model": (eq.name if eq else '') or '',
+                "model_abbr": abbr_map.get(eq.name, eq.name) if eq else '',
+                "cust_equip_name": (eq.cust_equip_name if eq else '') or '',
+                "serial": (eq.serial if eq else '') or '',
+                "type": l.type or '',
+                "detail": ' / '.join(x for x in [l.detail_type, l.detail_type2, l.detail_type3] if x),
+                "detail_type": l.detail_type or '',   # [추가] 이슈 내용 자동 입력용
+                "detail_type2": l.detail_type2 or '',
+                "detail_type3": l.detail_type3 or '',
+                "content": l.content or '',
+                "memo": (l.memo or '')[:3000],
+                "symptom": l.symptom or '',
+                "cause": l.cause or '',
+                "action": l.action or '',
+                "worker": l.worker or '',
+            })
+        return jsonify({"status": "success", "data": out})
+    except Exception as e:
+        app.logger.error(f"get_trouble_done_works error: {e}", exc_info=True)
+        return jsonify({"status": "fail", "message": str(e)}), 500
+
+
 # [추가] Trouble 상세 정보 이미지 1건 조회 (시트에 붙여넣은 이미지 + 예전 사진 첨부)
 @app.route('/api/trouble/images', methods=['GET'])
 @login_required
@@ -6338,6 +6355,7 @@ def share_trouble():
 @login_required
 def get_etc_issue_list():
     rows = TroubleLog.query.filter(TroubleLog.category == 'etc').all()
+    site_group_map = {s.name: (s.group or '') for s in Site.query.all()}
     result = []
     for t in rows:
         sheet_raw = t.sheet_data or ''
@@ -6362,7 +6380,7 @@ def get_etc_issue_list():
             "measure": t.measure or '',
             "prevent": t.prevent or '',
             "trouble_details": t.trouble_details or '',
-            "status": resolve_trouble_status(t.occur_date, None, t.status),
+            "status": etc_display_status(t),  # [수정] 작성중(등록 전) / 조치중(등록) / 조치완료([완료])
             "sheet_data": json.dumps(sheet_obj, ensure_ascii=False) if sheet_obj else '',
             "has_image": has_image,
             "updated_by": t.updated_by or '',
@@ -6370,6 +6388,13 @@ def get_etc_issue_list():
             "is_shared": bool(t.is_shared),
             "shared_by": t.shared_by or '',
             "shared_at": t.shared_at or '',
+            "registered_by": getattr(t, 'registered_by', '') or '',  # [추가] 등록 정보
+            "registered_at": getattr(t, 'registered_at', '') or '',
+            # [추가] 30분 수정 중이면 종료 시각(epoch ms), 아니면 0
+            "edit_until_ms": int(getattr(t, 'edit_until', 0) or 0) if int(getattr(t, 'edit_until', 0) or 0) > int(time.time() * 1000) else 0,
+            "edit_by": getattr(t, 'edit_by', '') or '',
+            # [추가] 등록 장비의 사업장 구분 ([수정]/[완료] 권한 표시용), 직접입력은 ''
+            "site_group": (equip_site_group(t.equip_id, site_group_map) or '') if t.equip_id else '',
         })
     result.sort(key=lambda x: (x['occur_date'] or x['action_date'] or x['updated_at'] or ''), reverse=True)
     return jsonify({"status": "success", "data": result})
@@ -6387,14 +6412,91 @@ def save_etc_issue():
     stamp_at = (datetime.now(timezone.utc) + timedelta(hours=9)).strftime('%Y-%m-%d %H:%M')
     try:
         if action == 'CREATE':
-            t = TroubleLog(id=f"etc_{int(datetime.now().timestamp() * 1000)}", equip_id='', category='etc', type='기타 이슈')
+            # [수정] equip_id 는 equipment.id 외래키라 빈 문자열('') 저장 불가 → 장비 없음은 NULL
+            t = TroubleLog(id=f"etc_{int(datetime.now().timestamp() * 1000)}", equip_id=None, category='etc', type='기타 이슈')
             db.session.add(t)
         elif action == 'UPDATE':
             t = TroubleLog.query.filter_by(id=str(payload.get('id', '')), category='etc').first()
             if not t:
                 return jsonify({"status": "fail", "message": "기타 이슈를 찾을 수 없습니다."}), 404
+            # [수정] 등록된 Trouble은 관리자가 [수정]을 눌러 연 30분 동안만 저장 가능 (그 동안은 일반 계정도 가능)
+            if (getattr(t, 'registered_at', '') or '') and int(getattr(t, 'edit_until', 0) or 0) <= int(time.time() * 1000):
+                return jsonify({"status": "fail", "message": "등록된 Trouble은 관리자가 [수정]을 눌러 수정 가능한 상태에서만 저장할 수 있습니다."}), 403
+        elif action in ('EDIT_START', 'EDIT_END'):
+            # [추가] 30분 수정: 시작은 관리자 이상, 종료([수정완료])는 누구나
+            t = TroubleLog.query.filter_by(id=str(payload.get('id', '')), category='etc').first()
+            if not t:
+                return jsonify({"status": "fail", "message": "Trouble 이력을 찾을 수 없습니다."}), 404
+            if action == 'EDIT_START':
+                # [수정] 등록 장비면 해당 사업장 관리자만, 직접입력이면 관리자 이상
+                denied = site_manage_denied_message(t.equip_id, '[수정]')
+                if denied:
+                    return jsonify({"status": "fail", "message": denied}), 403
+                if not (getattr(t, 'registered_at', '') or '') or t.status == '조치완료':
+                    return jsonify({"status": "fail", "message": "등록 후 조치중인 Trouble만 수정할 수 있습니다."}), 400
+                t.edit_until = int(time.time() * 1000) + 30 * 60 * 1000
+                t.edit_by = worker_name or ''
+            else:
+                t.edit_until = 0
+            db.session.commit()
+            return jsonify({"status": "success", "id": t.id, "edit_until_ms": int(t.edit_until or 0)})
+        elif action in ('COMPLETE', 'UNCOMPLETE'):
+            # [추가] 조치 완료 / [추가] 완료 취소(조치중으로 되돌림): 등록된 Trouble만
+            # [수정] 등록 장비면 해당 사업장 관리자만, 직접입력이면 관리자 이상
+            if session.get('role') not in ('admin', 'superadmin'):
+                return jsonify({"status": "fail", "message": "조치 완료·완료 취소는 관리자 이상만 할 수 있습니다."}), 403
+            t = TroubleLog.query.filter_by(id=str(payload.get('id', '')), category='etc').first()
+            if not t:
+                return jsonify({"status": "fail", "message": "Trouble 이력을 찾을 수 없습니다."}), 404
+            denied = site_manage_denied_message(t.equip_id, '조치 완료·완료 취소')
+            if denied:
+                return jsonify({"status": "fail", "message": denied}), 403
+            if not (getattr(t, 'registered_at', '') or ''):
+                return jsonify({"status": "fail", "message": "먼저 [등록]해 주세요."}), 400
+            undo = action == 'UNCOMPLETE'
+            if not undo:
+                t.edit_until = 0  # [추가] 완료하면 수정 시간 종료
+            t.status = '조치중' if undo else '조치완료'
+            t.updated_by = worker_name or ''
+            t.updated_at = stamp_at
+            db.session.add(SystemLog(action='UNCOMPLETE_TROUBLE' if undo else 'COMPLETE_TROUBLE', target=str(t.id)[:100],
+                                     details="Trouble 완료 취소" if undo else "Trouble 조치 완료", worker=worker_name))
+            db.session.commit()
+            return jsonify({"status": "success", "id": t.id})
+        elif action == 'DELETE':
+            # [추가] Trouble 시트 삭제: 최종 관리자만
+            if session.get('role') != 'superadmin':
+                return jsonify({"status": "fail", "message": "Trouble 삭제는 최종 관리자만 할 수 있습니다."}), 403
+            t = TroubleLog.query.filter_by(id=str(payload.get('id', '')), category='etc').first()
+            if not t:
+                return jsonify({"status": "fail", "message": "Trouble 이력을 찾을 수 없습니다."}), 404
+            sh_info = ''
+            try:
+                sh = json.loads(t.sheet_data) if t.sheet_data else {}
+                sh_info = ' / '.join(x for x in [str(sh.get('customer') or ''), str(sh.get('equip_name') or '')] if x)
+            except Exception:
+                pass
+            detail = f"Trouble 삭제: {t.id} ({sh_info or '-'} / 발생일 {t.occur_date or '-'} / {(t.situation or '').strip()[:60]})"
+            db.session.delete(t)
+            db.session.add(SystemLog(action='DELETE_TROUBLE', target=str(payload.get('id', ''))[:100],
+                                     details=detail[:500], worker=worker_name))
+            db.session.commit()
+            return jsonify({"status": "success"})
         else:
             return jsonify({"status": "fail", "message": "알 수 없는 요청입니다."}), 400
+
+        # [추가] 사업장·설비명 필수
+        try:
+            _sh_in = payload.get('sheet_data')
+            _sh_in = json.loads(_sh_in) if isinstance(_sh_in, str) and _sh_in else (_sh_in or {})
+        except Exception:
+            _sh_in = {}
+        if isinstance(_sh_in, dict) and 'sheet_data' in payload:
+            _missing = [label for key, label in (('customer', '사업장'), ('equip_name', '설비명'))
+                        if not str(_sh_in.get(key) or '').strip()]
+            if _missing:
+                db.session.rollback()
+                return jsonify({"status": "fail", "message": f"{', '.join(_missing)}을(를) 입력해 주세요."}), 400
 
         for key in ('occur_date', 'action_date', 'situation', 'symptom', 'cause', 'measure', 'prevent', 'trouble_details'):
             if key in payload:
@@ -6403,9 +6505,24 @@ def save_etc_issue():
             t.image_data = payload.get('image_data') or ''
         if 'sheet_data' in payload:
             t.sheet_data = normalize_sheet_data(payload.get('sheet_data'))
-        t.status = resolve_trouble_status(t.occur_date, payload.get('status'), t.status)
+            # [추가] 사업장·설비명을 등록 장비 목록에서 골랐으면 그 장비와 연결, 직접입력이면 연결 없음(NULL)
+            try:
+                sh = json.loads(t.sheet_data) if t.sheet_data else {}
+                ref = str((sh or {}).get('equip_ref') or '').strip()
+            except Exception:
+                ref = ''
+            t.equip_id = ref if (ref and db.session.get(Equipment, ref)) else None
+        # [수정] 상태는 화면에서 고르지 않음: 등록 전 작성중 → [등록] 조치중 → [완료] 조치완료
+        if t.status not in ('조치중', '조치완료'):
+            t.status = '조치중' if (getattr(t, 'registered_at', '') or '') else '작성중'  # 등록 전
         t.updated_by = worker_name or ''
         t.updated_at = stamp_at
+        # [추가] 등록: 처음 한 번만 등록한 사람·일시 기록 (이후 수정은 관리자 이상)
+        if payload.get('register') and not (getattr(t, 'registered_at', '') or ''):
+            t.registered_by = worker_name or ''
+            t.registered_at = stamp_at
+            if t.status != '조치완료':
+                t.status = '조치중'  # 등록하면 조치중
         db.session.add(SystemLog(action='ADD_ETC_ISSUE' if action == 'CREATE' else 'UPDATE_ETC_ISSUE',
                                  target=str(t.id)[:100], details="기타 이슈 " + ('등록' if action == 'CREATE' else '수정'), worker=worker_name))
         db.session.commit()
@@ -6453,7 +6570,7 @@ def get_shared_troubles():
             "action_date": t.action_date or '',
             "detail_type3": t.detail_type3 or '',
             "situation": t.situation or '',
-            "status": resolve_trouble_status(t.occur_date, None, t.status),
+            "status": etc_display_status(t) if (t.category or '') == 'etc' else resolve_trouble_status(t.occur_date, None, t.status),
             "shared_by": t.shared_by or '',
             "shared_at": t.shared_at or '',
         })
@@ -7372,7 +7489,11 @@ def init_db():
             ('is_shared', 'BOOLEAN DEFAULT 0'),           # [추가] Home 이슈 공유 여부
             ('shared_by', 'VARCHAR(100) DEFAULT ""'),     # [추가] 공유한 사람
             ('shared_at', 'VARCHAR(30) DEFAULT ""'),      # [추가] 공유 일시
-            ('category', 'VARCHAR(20) DEFAULT ""')        # [추가] 구분 ('etc' = 기타 이슈)
+            ('category', 'VARCHAR(20) DEFAULT ""'),       # [추가] 구분 ('etc' = 기타 이슈)
+            ('registered_by', 'VARCHAR(100) DEFAULT ""'), # [추가] 등록한 사람
+            ('registered_at', 'VARCHAR(30) DEFAULT ""'),  # [추가] 등록 일시
+            ('edit_until', 'BIGINT DEFAULT 0'),           # [추가] 30분 수정 종료 시각
+            ('edit_by', 'VARCHAR(100) DEFAULT ""')        # [추가] [수정]을 누른 사람
         ]
         for col, col_type in trouble_log_cols:
             try:
@@ -7412,7 +7533,7 @@ def init_db():
 
         # [마이그레이션] 완료된 작업 내용 중 '내용 없음' 및 일반 텍스트 내용의 비용처리 라벨 정비
         migrate_clean_log_contents()
-        sync_all_trouble_logs_migration()
+        # [수정] 비정기 작업 → Trouble 이력 일괄 동기화 중지 (Trouble Report만 사용)
 
 # ------------------------------------------------------------------------------
 # [추가] 서버 점검중 상태 조회 및 관리자 토글 API
@@ -7692,6 +7813,107 @@ def migrate_recorded_trouble_status_once():
 
 
 migrate_recorded_trouble_status_once()
+
+
+# [추가] 1회 정리: Trouble 이력 관리를 '작성한 Trouble Report'만 보이게 전환
+#  - 삭제 전 trouble_log 전체를 trouble_log_backup_v1 테이블로 복사 (되돌리기용)
+#  - 작성 안 된 비정기 자동 생성 기록(미기록, 발생일·시트·수정자·공유 없음)은 삭제
+#  - 작성된 위드온 기록은 category='etc'로 바꾸고, 시트 기본 항목을 장비 정보로 채움 (장비 연결 유지)
+#  - 작업 이력(maint_log)은 건드리지 않음
+TROUBLE_REPORT_MIGRATION_KEY = 'migrated_trouble_report_v1'
+
+def migrate_trouble_report_once():
+    with app.app_context():
+        try:
+            if db.session.get(SystemSetting, TROUBLE_REPORT_MIGRATION_KEY):
+                return
+            try:
+                db.session.execute(text('CREATE TABLE trouble_log_backup_v1 AS SELECT * FROM trouble_log'))
+                db.session.commit()
+            except Exception as be:
+                db.session.rollback()
+                app.logger.warning(f"[Trouble Report] 백업 테이블 생성 건너뜀(이미 있음 등): {be}")
+
+            def blank(v):
+                return str(v or '').strip() in ('', '-')
+
+            rows = [t for t in TroubleLog.query.all() if (t.category or '') != 'etc']
+            equips = {e.id: e for e in Equipment.query.all()}
+            deleted, converted = 0, 0
+            for t in rows:
+                written = (not blank(t.occur_date)) or (str(t.status or '').strip() in ('조치중', '조치완료', '기록완료')) \
+                    or (not blank(t.sheet_data)) or (not blank(t.updated_by)) or bool(t.is_shared)
+                if not written:
+                    db.session.delete(t)
+                    deleted += 1
+                    continue
+                try:
+                    sh = json.loads(t.sheet_data) if t.sheet_data else {}
+                    sh = sh if isinstance(sh, dict) else {}
+                except Exception:
+                    sh = {}
+                eq = equips.get(t.equip_id)
+                if eq:
+                    line = ' '.join(x for x in [str(eq.floor or '').strip(), str(eq.detail_loc or '').strip()] if x)
+                    defaults = {
+                        'customer': eq.site_name or '', 'site': eq.building or '', 'line': line,
+                        'equip_name': eq.cust_equip_name or '', 'model': eq.name or '',
+                        'delivery': eq.delivery_date or '', 'equip_serial': eq.serial or '', 'equip_ref': eq.id,
+                    }
+                    for k, v in defaults.items():
+                        if k not in sh:
+                            sh[k] = v
+                if 'inspector' not in sh:
+                    m_log = LogItem.query.filter_by(id=str(t.id)).first()
+                    sh['inspector'] = (m_log.worker or '') if m_log else ''
+                t.sheet_data = json.dumps(sh, ensure_ascii=False)
+                if blank(t.occur_date) and not blank(t.action_date):
+                    t.occur_date = str(t.action_date).strip()[:10]
+                t.status = resolve_etc_status(t.status)
+                t.category = 'etc'
+                if t.equip_id and t.equip_id not in equips:
+                    t.equip_id = None
+                converted += 1
+            db.session.add(SystemSetting(key=TROUBLE_REPORT_MIGRATION_KEY,
+                                         value=json.dumps({'at': get_utc_now().isoformat(), 'deleted': deleted, 'converted': converted})))
+            db.session.commit()
+            app.logger.warning(f"[Trouble Report] 미작성 비정기 Trouble 삭제 {deleted}건, Trouble Report 전환 {converted}건 (백업: trouble_log_backup_v1)")
+        except Exception as e:
+            db.session.rollback()
+            app.logger.error(f"[Trouble Report] 1회 정리 실패: {e}", exc_info=True)
+
+
+migrate_trouble_report_once()
+
+
+# [추가] 1회: 등록 기능 전에 작성된 Trouble은 '등록됨'으로 처리 (조치중 / 조치완료 상태 그대로 유지)
+TROUBLE_REGISTER_MIGRATION_KEY = 'migrated_trouble_registered_v1'
+
+def migrate_trouble_registered_once():
+    with app.app_context():
+        try:
+            if db.session.get(SystemSetting, TROUBLE_REGISTER_MIGRATION_KEY):
+                return
+            rows = TroubleLog.query.filter(TroubleLog.category == 'etc').all()
+            now_kst = (datetime.now(timezone.utc) + timedelta(hours=9)).strftime('%Y-%m-%d %H:%M')
+            count = 0
+            for t in rows:
+                if getattr(t, 'registered_at', ''):
+                    continue
+                t.registered_at = t.updated_at or now_kst
+                t.registered_by = t.updated_by or ''
+                t.status = resolve_etc_status(t.status)
+                count += 1
+            db.session.add(SystemSetting(key=TROUBLE_REGISTER_MIGRATION_KEY,
+                                         value=json.dumps({'at': get_utc_now().isoformat(), 'count': count})))
+            db.session.commit()
+            app.logger.warning(f"[Trouble] 기존 Trouble 등록 처리: {count}건")
+        except Exception as e:
+            db.session.rollback()
+            app.logger.error(f"[Trouble] 기존 Trouble 등록 처리 실패: {e}", exc_info=True)
+
+
+migrate_trouble_registered_once()
 
 if __name__ == '__main__':
     # 로컬과 서버 환경을 분리하기 위해 .env 파일에서 APP_PORT 값을 읽어옵니다. (기본값: 8080)

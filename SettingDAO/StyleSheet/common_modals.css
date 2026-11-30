@@ -1804,13 +1804,13 @@ input[type="date"]::-webkit-datetime-edit-year {
 
 /* [변경] 레포트 버튼: 잘 보이도록 파란색 채움 */
 :is(#extra-work-tracking-actions, #detail-tracking-actions) .btn-tracking-sub {
-    background: #1f6feb;
-    border: 1px solid #388bfd;
+    background: #238636; /* [수정] 레포트 버튼 녹색 계열 */
+    border: 1px solid #2ea043;
     color: #ffffff;
 }
 
 :is(#extra-work-tracking-actions, #detail-tracking-actions) .btn-tracking-sub:hover:not(:disabled) {
-    background: #388bfd;
+    background: #2ea043;
 }
 
 /* 레포트 · 정상화 완료 버튼 같은 크기 */
@@ -1898,4 +1898,34 @@ input[type="date"]::-webkit-datetime-edit-year {
     border-radius: 4px;
     box-sizing: border-box;
     font-family: inherit;
+}
+
+/* [추가] 작업 상세 정보: Tracking 등록 옆 [Trouble 등록] (Tracking 등록과 같은 모양, 빨간 테두리) */
+#detail-issue-share-wrapper {
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+#btn-detail-trouble-register {
+    padding: 4px 8px;
+    font-size: 11px;
+    font-weight: 600;
+    white-space: nowrap;
+    border-radius: 4px;
+    cursor: pointer;
+    flex-shrink: 0;
+    background: transparent;
+    border: 1px solid var(--c-red, #f85149);
+    color: var(--c-red, #f85149);
+}
+
+#btn-detail-trouble-register:hover {
+    background: rgba(248, 81, 73, 0.12);
+}
+
+/* [수정] 레포트 버튼: 누른 뒤 남는 파란 포커스 테두리 제거 */
+:is(#extra-work-tracking-actions, #detail-tracking-actions) .btn-tracking-sub:is(:focus, :active) {
+    border-color: #2ea043;
+    outline: none;
+    box-shadow: none;
 }

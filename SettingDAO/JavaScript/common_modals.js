@@ -929,20 +929,36 @@ function openEventDetailModal(site, equip, id, isCompleted, options = {}) {
         }
         memoInput.parentNode.insertBefore(issueShareWrapper, memoInput.nextSibling);
     }
-    // [추가] 완료된 작업일 때 체크박스 줄 오른쪽에 Tracking 메뉴 이동 버튼 표시
-    if (issueShareWrapper && !document.getElementById('btn-go-tracking')) {
-        const goTrackingBtn = document.createElement('button');
-        goTrackingBtn.type = 'button';
-        goTrackingBtn.id = 'btn-go-tracking';
-        goTrackingBtn.className = 'btn-blue-sm';
-        goTrackingBtn.textContent = 'Tracking 이동';
-        goTrackingBtn.title = 'Tracking 메뉴로 이동';
-        goTrackingBtn.style.cssText = 'margin-left: auto; padding: 4px 8px; font-size: 12px; cursor: pointer;';
-        goTrackingBtn.addEventListener('click', () => { window.location.href = '/tracking'; });
-        issueShareWrapper.appendChild(goTrackingBtn);
+    // [수정] 'Tracking 이동' 버튼 삭제 → Tracking 등록 옆에 [Trouble 등록] 버튼 (완료된 모든 작업)
+    const oldGoTracking = document.getElementById('btn-go-tracking');
+    if (oldGoTracking) oldGoTracking.remove();
+    if (issueShareWrapper && !document.getElementById('btn-detail-trouble-register')) {
+        const troubleBtn = document.createElement('button');
+        troubleBtn.type = 'button';
+        troubleBtn.id = 'btn-detail-trouble-register';
+        troubleBtn.className = 'btn-trouble-register';
+        troubleBtn.textContent = 'Trouble 등록';
+        troubleBtn.title = '이 작업으로 Trouble 작성 (이미 작성한 Trouble이 있으면 그 Trouble 열기)';
+        issueShareWrapper.appendChild(troubleBtn);
     }
-    const goTrackingBtnEl = document.getElementById('btn-go-tracking');
-    if (goTrackingBtnEl) goTrackingBtnEl.style.display = isCompleted ? '' : 'none';
+    const troubleRegBtn = document.getElementById('btn-detail-trouble-register');
+    if (troubleRegBtn) {
+        const canTrouble = !hideActionBtns && isCompleted && sessionStorage.getItem('isLoggedIn') === 'true';
+        troubleRegBtn.style.display = canTrouble ? '' : 'none';
+        troubleRegBtn.onclick = () => {
+            const origId = item.originalLogId || item.original_log_id || '';
+            // Trouble 상세 정보 창이 있는 화면(Home 등)은 그 자리에서 열기, 없으면 Trouble 이력 관리로 이동
+            if (typeof window.openTroubleForWork === 'function' && document.getElementById('trouble-detail-modal')) {
+                const detailModal = document.getElementById('event-detail-modal');
+                if (detailModal) detailModal.style.display = 'none';
+                window.openTroubleForWork(String(item.id), origId ? String(origId) : '');
+                return;
+            }
+            let targetUrl = `/trouble?work=${encodeURIComponent(item.id)}`;
+            if (origId) targetUrl += `&orig=${encodeURIComponent(origId)}`;
+            location.href = targetUrl;
+        };
+    }
     const issueShareCb = document.getElementById('detail-issue-share-checkbox');
 
     // UI 초기화 (수정 모드 해제)
@@ -1262,7 +1278,7 @@ function openEventDetailModal(site, equip, id, isCompleted, options = {}) {
             trackingBox = document.createElement('div');
             trackingBox.id = 'detail-tracking-actions';
             trackingBox.style.cssText = 'display: flex; align-items: center; gap: 6px;';
-            issueShareWrapper.insertBefore(trackingBox, document.getElementById('btn-go-tracking'));
+            issueShareWrapper.insertBefore(trackingBox, document.getElementById('btn-detail-trouble-register'));
         }
         const cbLabel = issueShareCb.closest('label') || issueShareCb;
         const isLogItem = Array.isArray(data.logs) && data.logs.includes(item);
@@ -1287,7 +1303,9 @@ function openEventDetailModal(site, equip, id, isCompleted, options = {}) {
                 onFlagChange: (flag) => { issueShareCb.checked = flag; item.isIssueShared = flag; }
             });
         } else {
-            cbLabel.style.display = '';
+            // [수정] 레포트를 작성해야 Tracking 시작 → 예정 작업의 Tracking 체크박스는 숨김
+            //  (작업 완료 후 [Tracking 등록]에서 레포트 작성 후 시작)
+            cbLabel.style.display = 'none';
             trackingBox.style.display = 'none';
             trackingBox.innerHTML = '';
         }
@@ -1456,17 +1474,17 @@ function openEventDetailModal(site, equip, id, isCompleted, options = {}) {
         if (btnGroup) {
             btnGroup.classList.remove('has-trouble-history');
         }
-        if (!hideActionBtns && isCompleted && item.type === '비정기') {
+        if (false) { // [수정] 하단 'Trouble 이력 작성' 대신 Tracking 줄의 [Trouble 등록] 사용 (모든 작업)
             troubleHistoryBtn.style.display = 'inline-block';
             // [수정] Trouble 이력 작성 버튼이 노출되므로 부모에 클래스 부여
             if (btnGroup) {
                 btnGroup.classList.add('has-trouble-history');
             }
             troubleHistoryBtn.onclick = () => {
-                let targetUrl = `/trouble?site=${encodeURIComponent(site)}&equip=${encodeURIComponent(equip)}`;
-                if (item.date) {
-                    targetUrl += `&date=${encodeURIComponent(item.date)}`;
-                }
+                // [수정] 이 작업의 Trouble 열기 (없으면 새로 등록하면서 작업 내용 불러오기)
+                let targetUrl = `/trouble?work=${encodeURIComponent(item.id)}`;
+                const origId = item.originalLogId || item.original_log_id;
+                if (origId) targetUrl += `&orig=${encodeURIComponent(origId)}`;
                 location.href = targetUrl;
             };
         } else {
@@ -3463,10 +3481,11 @@ async function completeScheduleWork() {
         worker: worker,
         memo: finalMemo,
         ...completeMemoParts,
-        isIssueShared: isIssueShared,
+        isIssueShared: false, // [수정] 레포트 작성 후 Tracking 시작 (완료 시 체크박스로 시작하지 않음)
         startTime: startTime,
         endTime: endTime
     };
+    void isIssueShared;
 
     if (maintItem.originalLogId) {
         const originalLog = data.logs.find(l => l.id == maintItem.originalLogId);

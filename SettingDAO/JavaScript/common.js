@@ -896,6 +896,7 @@ function fetchServerData(callback) {
                             sessionStorage.setItem('userDepartment', uData.user.department || '');
                             sessionStorage.setItem('userPosition', uData.user.position || '');
                             sessionStorage.setItem('userName', uData.user.name || '');
+                            sessionStorage.setItem('userSite', uData.user.site || ''); // [추가] 사업장 권한 판단용
                         }
                     }).catch(e => console.error(e));
             }
@@ -5094,6 +5095,31 @@ window.openExtraWorkHistoryModal = function (site, equip, originalLogId, opts = 
     modal.style.display = 'flex';
 };
 
+// [추가] 사업장 → 사업장 구분 (ADMIN 사업장 정보의 구분, 없으면 기타사업장)
+window.getSiteGroupOfSite = function (siteName) {
+    if (typeof window.getSiteGroupName === 'function') return window.getSiteGroupName(siteName);
+    try {
+        const meta = JSON.parse(localStorage.getItem(`site_meta_${siteName}`));
+        if (meta && meta.group) return meta.group;
+    } catch (e) { }
+    return '기타사업장';
+};
+
+// [추가] Trouble·Tracking [수정]/[완료]/[정상화 완료] 권한 (서버에서도 다시 확인)
+// - group: 등록 장비의 사업장 구분, 직접입력(등록 장비 아님)은 '' 또는 null
+// - 반환: 누를 수 있으면 '', 아니면 안내 문구
+window.getSiteManageDeniedReason = function (group, what) {
+    const role = sessionStorage.getItem('userRole') || (window.currentUser && window.currentUser.role);
+    if (role === 'superadmin') return '';
+    if (role !== 'admin') return `${what}은(는) 관리자 이상만 할 수 있습니다.`;
+    if (!group) return ''; // 직접입력: 관리자 이상이면 가능
+    const mySite = String(sessionStorage.getItem('userSite') || '').trim();
+    if (!mySite || ['전체', '구분없음', 'None', 'null'].includes(mySite) || mySite !== group) {
+        return `${what}은(는) 해당 사업장(${group}) 관리자만 할 수 있습니다.`;
+    }
+    return '';
+};
+
 // [추가 작업 내역] Tracking 관리 버튼
 window.renderExtraWorkTrackingActions = function (site, equip, familyId, opts = {}) {
     return window.renderTrackingActions('extra-work-tracking-actions', site, equip, familyId,
@@ -5159,13 +5185,19 @@ window.renderTrackingActions = async function (boxId, site, equip, familyId, opt
                 location.href = '/tracking';
             }
         });
-        mkBtn('btn-tracking-close', '정상화 완료', '최종 증상/원인/조치사항 입력 후 Tracking 체크 해제 (최초 작업 + 추가작업 전체)', async (b) => {
+        const closeDenied = window.getSiteManageDeniedReason(window.getSiteGroupOfSite(site), '정상화 완료'); // [추가] 해당 사업장 관리자만
+        const closeBtn = mkBtn('btn-tracking-close', '정상화 완료', '최종 증상/원인/조치사항 입력 후 Tracking 체크 해제 (최초 작업 + 추가작업 전체)', async (b) => {
+            if (closeDenied) { alert(closeDenied); return; }
             b.disabled = true;
             const done = await window.openTrackingCloseModal(site, equip, familyId);
             if (!done) { b.disabled = false; return; }
             if (typeof opts.onFlagChange === 'function') opts.onFlagChange(false);
             refresh({ closed: true });
         });
+        if (isLoggedIn && closeDenied) {
+            closeBtn.disabled = true;
+            closeBtn.title = closeDenied;
+        }
         return;
     }
 
@@ -5192,7 +5224,23 @@ window.renderTrackingActions = async function (boxId, site, equip, familyId, opt
             setFlag(b, true);
         });
     } else {
-        mkBtn('btn-tracking-open', 'Tracking 등록', '정상화 미완료 작업으로 Tracking 시작', (b) => setFlag(b, true));
+        // [수정] Tracking 등록: 확인 팝업 대신 'Tracking 등록 - 레포트 작성' 창 → [저장 후 Tracking 시작]
+        mkBtn('btn-tracking-open', 'Tracking 등록', '레포트를 작성하고 정상화 미완료 작업으로 Tracking 시작', () => {
+            if (opts.closeModalId) {
+                const m = document.getElementById(opts.closeModalId);
+                if (m) m.style.display = 'none';
+            }
+            if (window.trackingReportBridge) {
+                window.trackingReportBridge.open(site, equip, familyId, 'register', (report, started) => {
+                    if (started && typeof opts.onFlagChange === 'function') opts.onFlagChange(true);
+                    refresh();
+                });
+            } else {
+                // 레포트 창이 없는 화면: Tracking 페이지로 이동 후 등록(레포트 작성) 창 자동 열기
+                sessionStorage.setItem('openTrackingReport', JSON.stringify({ site, equip, familyId: fid, mode: 'register' }));
+                location.href = '/tracking';
+            }
+        });
     }
 };
 
@@ -5201,6 +5249,9 @@ window.renderTrackingActions = async function (boxId, site, equip, familyId, opt
 // - 반환: Promise<boolean> (정상화 완료 처리 성공 시 true, 취소/실패 시 false)
 window.openTrackingCloseModal = function (site, equip, familyId, opts = {}) {
     return new Promise((resolve) => {
+        // [추가] 정상화 완료는 해당 사업장 관리자만 (서버에서도 확인)
+        const denied = window.getSiteManageDeniedReason(window.getSiteGroupOfSite(site), '정상화 완료');
+        if (denied) { alert(denied); resolve(false); return; }
         const fid = String(familyId);
         const data = JSON.parse(localStorage.getItem(`details_${site}_${equip}`)) || {};
         const logs = Array.isArray(data.logs) ? data.logs : [];

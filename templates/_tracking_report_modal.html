@@ -5,6 +5,24 @@
             <h3 id="tracking-report-title">Tracking 레포트</h3>
             <button type="button" class="btn-del-sm" id="btn-tracking-report-close">✕</button>
         </div>
+        <!-- [수정] 버튼은 Trouble 상세 정보처럼 제목 아래 고정 (스크롤해도 그대로) -->
+        <div class="tracking-report-toolbar">
+            <div class="trt-group">
+                <button type="button" class="btn-gray-sm" id="btn-tracking-report-pdf" title="입력 내용을 저장한 뒤 PDF로 출력">PDF</button>
+                <button type="button" class="btn-gray-sm" id="btn-tracking-report-copy" title="입력 내용을 저장한 뒤 PDF와 같은 형식의 이미지로 클립보드에 복사">이미지</button>
+            </div>
+            <div class="trt-group trt-right">
+                <!-- 작성된 레포트: [수정](관리자) → 30분 수정 → [저장] + [수정완료 (남은 시간)] -->
+                <!-- [추가] 초기화(관리자): 레포트 삭제 + Tracking 해제 -->
+                <button type="button" class="btn-gray-sm tr-reset-btn" id="btn-tracking-report-reset" style="display: none;" title="레포트를 삭제하고 Tracking 등록 전 상태로 되돌립니다. (최종 관리자)">초기화</button>
+                <button type="button" class="btn-blue-sm" id="btn-tracking-report-edit" style="display: none;">수정</button>
+                <!-- [추가] 3단계(정상화 완료): [재등록] → Tracking 진행중 -->
+                <button type="button" class="btn-tracking-open" id="btn-tracking-report-reregister" style="display: none;" title="정상화 완료를 취소하고 Tracking을 다시 진행합니다. (기존 레포트 유지)">재등록</button>
+                <button type="button" class="btn-green-sm" id="btn-tracking-report-save">저장</button>
+                <button type="button" class="btn-green-sm" id="btn-tracking-report-edit-done" style="display: none;">수정완료</button>
+                <button type="button" class="btn-tracking-close" id="btn-tracking-report-close-work" style="display: none;" title="레포트를 저장한 뒤 최종 증상/원인/조치사항을 입력하고 정상화 완료 처리">정상화 완료</button>
+            </div>
+        </div>
         <div class="modal-body tracking-report-body">
             <div class="tracking-report-section-title">기본 정보 <span class="tracking-report-hint">작업 이력에서 자동 입력</span></div>
             <div class="tracking-report-basic" id="tracking-report-basic"></div>
@@ -74,13 +92,10 @@
             </div>
             <div class="tracking-report-meta" id="tracking-report-meta"></div>
         </div>
+        <!-- [수정] 맨 아래는 [취소]만 (저장 알림은 이 줄 왼쪽에 잠깐 표시) -->
         <div class="modal-footer tracking-report-footer">
-            <button type="button" class="btn-blue-sm" id="btn-tracking-report-pdf" title="입력 내용을 저장한 뒤 PDF로 출력">PDF 출력</button>
-            <button type="button" class="btn-blue-sm" id="btn-tracking-report-copy" title="입력 내용을 저장한 뒤 PDF와 같은 형식의 이미지로 클립보드에 복사">이미지 복사</button>
             <div style="flex: 1;"></div>
             <button type="button" class="btn-gray-sm" id="btn-tracking-report-cancel">취소</button>
-            <button type="button" class="btn-green-sm" id="btn-tracking-report-save">저장</button>
-            <button type="button" class="btn-tracking-close" id="btn-tracking-report-close-work" style="display: none;" title="레포트를 저장한 뒤 최종 증상/원인/조치사항을 입력하고 정상화 완료 처리">정상화 완료</button>
         </div>
     </div>
 </div>

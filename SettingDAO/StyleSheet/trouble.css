@@ -66,22 +66,23 @@
     font-size: 13px;
 }
 
-/* 각 컬럼별 고정 너비 설정 */
+/* 각 컬럼별 고정 너비 설정 (PC) */
+/* 조치여부 */
 #trouble-table th:nth-child(1) {
     width: 70px;
 }
 
-/* 기록여부 */
+/* 작업일(조치일) */
 #trouble-table th:nth-child(2) {
     width: 110px;
 }
 
-/* 작업일(조치일) */
+/* 사업장 */
 #trouble-table th:nth-child(3) {
     width: 110px;
 }
 
-/* 사업장 */
+/* 장비명 */
 #trouble-table th:nth-child(4) {
     width: 140px;
 }
@@ -119,6 +120,78 @@
 /* 조치자 */
 #trouble-table th:nth-child(11) {
     width: 100px;
+}
+
+/* 공유 */
+#trouble-table th:nth-child(12) {
+    width: 60px;
+}
+
+/* [추가] 모바일: 상태 → 공유 → 작업일 → Trouble 내용 → ... 순서 (JS에서 열 순서 변경) */
+@media (max-width: 950px) {
+    #trouble-table {
+        min-width: 1550px; /* Trouble 내용 칸 최소 너비 확보 */
+    }
+
+    /* 상태 */
+    #trouble-table th:nth-child(1) {
+        width: 70px;
+    }
+
+    /* 공유 */
+    #trouble-table th:nth-child(2) {
+        width: 60px;
+    }
+
+    /* 작업일(조치일) */
+    #trouble-table th:nth-child(3) {
+        width: 110px;
+    }
+
+    /* Trouble 내용 (상황) */
+    #trouble-table th:nth-child(4) {
+        width: auto;
+    }
+
+    /* 사업장 */
+    #trouble-table th:nth-child(5) {
+        width: 110px;
+    }
+
+    /* 장비명 */
+    #trouble-table th:nth-child(6) {
+        width: 140px;
+    }
+
+    /* 작업 구분 */
+    #trouble-table th:nth-child(7) {
+        width: 85px;
+    }
+
+    /* 세부 구분1 */
+    #trouble-table th:nth-child(8) {
+        width: 130px;
+    }
+
+    /* 세부 구분2 */
+    #trouble-table th:nth-child(9) {
+        width: 130px;
+    }
+
+    /* 세부 구분3 */
+    #trouble-table th:nth-child(10) {
+        width: 130px;
+    }
+
+    /* 점검 항목 */
+    #trouble-table th:nth-child(11) {
+        width: 250px;
+    }
+
+    /* 조치자 */
+    #trouble-table th:nth-child(12) {
+        width: 100px;
+    }
 }
 
 #trouble-table td {
@@ -349,9 +422,9 @@
     }
 
     #trouble-table th {
-        padding: 1px 0px !important;
+        padding: 10px 4px !important; /* [수정] 제목 줄 높이를 목록 행에 맞게 */
         font-size: 13px !important;
-        line-height: 0.8 !important;
+        line-height: 1.3 !important;
     }
 
     /* [개선] Trouble 검색 영역 모바일 반응형 정렬 최적화 (한 줄 맞춤) */
@@ -528,7 +601,7 @@ select.input-dark option {
     width: 100%;
     border-collapse: collapse;
     table-layout: fixed;
-    min-width: 1100px;
+    min-width: 1500px; /* [수정] 사업장·모델명·설비명·Serial 열을 넓혀 이슈 내용 칸 최소 확보 */
 }
 
 #trouble-etc-table th {
@@ -548,6 +621,10 @@ select.input-dark option {
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+}
+
+#trouble-etc-table td:first-child {
+    text-align: center;
 }
 
 #trouble-etc-table td.etc-ellipsis {
@@ -570,5 +647,162 @@ select.input-dark option {
     #btn-add-etc-issue {
         flex: 1 1 100%;
         justify-content: center;
+    }
+}
+
+/* [추가] 건수 요약 카드 (Tracking 메뉴 방식) */
+.trouble-summary {
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-bottom: 12px;
+}
+
+.trouble-summary-card {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+    min-width: 120px;
+    padding: 10px 14px;
+    background: var(--c-surface);
+    border: 1px solid var(--c-border);
+    border-left: 4px solid var(--lv-color);
+    border-radius: 6px;
+    cursor: pointer;
+    color: var(--c-text);
+    font-family: inherit;
+}
+
+.trouble-summary-card:hover {
+    background: var(--c-surface-3, var(--c-surface-2));
+}
+
+.trouble-summary-card.active {
+    border-color: var(--lv-color);
+    box-shadow: 0 0 0 1px var(--lv-color) inset;
+}
+
+.trouble-summary-label {
+    font-size: 12px;
+    color: var(--c-text-muted);
+}
+
+.trouble-summary-count {
+    font-size: 22px;
+    font-weight: 800;
+    color: var(--lv-color);
+}
+
+@media (max-width: 768px) {
+    /* 모바일: 3개를 한 줄에 */
+    .trouble-summary {
+        flex-wrap: nowrap;
+        gap: 6px;
+    }
+
+    .trouble-summary-card {
+        flex: 1;
+        min-width: 0;
+        padding: 8px 10px;
+    }
+
+    .trouble-summary-count {
+        font-size: 18px;
+    }
+}
+
+/* ==========================================================================
+   [추가] Tracking 메뉴와 같은 배치·여백·글자 크기
+   - 제목 20px + 보조 설명, 요약·필터·목록 사이 12px, 바깥 카드 테두리·안쪽 여백 없음
+   ========================================================================== */
+.trouble-main {
+    padding: 0;
+    gap: 12px;
+    min-width: 0;
+}
+
+#trouble-workspace {
+    gap: 12px;
+}
+
+.trouble-content-header {
+    margin: 0;
+}
+
+.trouble-title {
+    margin: 0;
+    color: var(--c-text);
+    font-size: 20px;
+}
+
+.trouble-subtitle {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--c-text-muted);
+    margin-left: 6px;
+}
+
+.trouble-container {
+    background: transparent;
+    border: 0 !important;
+    border-radius: 0;
+    box-shadow: none !important;
+    padding: 0;
+    gap: 12px;
+}
+
+.trouble-summary {
+    margin-bottom: 0;
+}
+
+.trouble-header-actions {
+    margin-bottom: 0;
+}
+
+.trouble-table-wrapper {
+    margin-top: 0;
+}
+
+@media (max-width: 950px) {
+    .trouble-main {
+        padding: 0;
+    }
+
+    .trouble-container {
+        padding: 0;
+        border: 0 !important;
+    }
+
+    .trouble-table-wrapper {
+        margin-top: 0;
+    }
+}
+
+/* [추가] Trouble 이력 관리 사업장 · 모델 · 장비 필터 (검색 드롭다운) */
+.ss-wrap[data-for="trouble-rpt-site"],
+.ss-wrap[data-for="trouble-rpt-model"] {
+    width: 140px;
+}
+
+.ss-wrap[data-for="trouble-rpt-equip"] {
+    width: 240px;
+}
+
+.ss-wrap[data-for="trouble-rpt-equip"] .ss-panel {
+    max-width: 420px;
+}
+
+@media (max-width: 950px) {
+    .trouble-filters .ss-wrap[data-for="trouble-rpt-site"],
+    .trouble-filters .ss-wrap[data-for="trouble-rpt-model"] {
+        width: auto;
+        flex: 1 1 calc(50% - 4px);
+    }
+
+    /* 장비 필터는 한 줄 전체 너비 */
+    .trouble-filters .ss-wrap[data-for="trouble-rpt-equip"] {
+        width: auto;
+        flex: 1 1 100%;
     }
 }

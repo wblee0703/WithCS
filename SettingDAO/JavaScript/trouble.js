@@ -18,7 +18,8 @@ let currentTroubleFilter = {
 };
 let showCompletedOnly = false; // [추가] 작성완료 필터 상태
 let allEtcIssues = []; // [추가] 기타 이슈 목록
-let currentTroubleTab = 'withon'; // [추가] 'withon' = 위드온 등록 장비, 'etc' = 기타 이슈
+let troubleStatusFilter = ''; // [추가] 건수 카드 상태 필터: '' 전체 / '조치완료' / '조치중'
+let currentTroubleTab = 'etc'; // [수정] 작성한 Trouble Report(기타 이슈 형식)만 표시
 let currentTroubleImageBase64 = ''; // 사진 Base64 저장 변수
 
 document.addEventListener('DOMContentLoaded', () => {
@@ -35,14 +36,14 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 
 function isTroubleListPage() {
-    return !!document.getElementById('trouble-tbody');
+    return !!document.getElementById('trouble-etc-tbody'); // [수정] Trouble Report 목록
 }
 
 // [추가] 다른 화면(Home)에서 Trouble 상세 정보 창 열기
-function openTroubleDetailById(id, source = 'trouble') {
-    const loader = source === 'etc' ? fetchEtcIssues() : fetchTroubles();
-    return loader.then(() => {
-        const t = findTroubleItem(id, source);
+function openTroubleDetailById(id, source = 'etc') {
+    // [수정] Trouble 이력은 모두 Trouble Report(기타 이슈 형식)로 관리
+    return fetchEtcIssues().then(() => {
+        const t = findTroubleItem(id, 'etc');
         if (!t) {
             alert('Trouble 이력을 찾을 수 없습니다. (삭제되었거나 다른 작업으로 옮겨졌을 수 있습니다.)');
             return;
@@ -68,7 +69,9 @@ function fetchEtcIssues() {
         .then(data => {
             if (data.status !== 'success') return;
             allEtcIssues = data.data || [];
+            if (isTroubleListPage()) renderReportFilters('site'); // [추가] 사업장·모델·장비 필터 목록
             if (isTroubleListPage() && currentTroubleTab === 'etc') applyTroubleFilter();
+            if (isTroubleListPage()) openTroubleFromQueryOnce(); // [추가] ?open= / ?work= 로 넘어온 경우
         })
         .catch(err => {
             console.error('Etc issue fetch error:', err);
@@ -98,11 +101,8 @@ function initTroubleTabs() {
             if (btn.dataset.tab !== currentTroubleTab) setTroubleTab(btn.dataset.tab);
         });
     });
-    // 작업 상세 정보·Home 에서 넘어온 경우(장비 지정/열기)는 위드온 등록 장비, 그 외에는 마지막 메뉴
-    const params = new URLSearchParams(window.location.search);
-    const fromLink = params.get('equip') || params.get('open');
-    const last = localStorage.getItem('lastTroubleTab');
-    currentTroubleTab = (!fromLink && last === 'etc') ? 'etc' : 'withon';
+    // [수정] 메뉴 구분 없이 Trouble Report 목록만 사용
+    currentTroubleTab = 'etc';
     const container = document.querySelector('.trouble-container');
     if (container) container.dataset.tab = currentTroubleTab;
     document.querySelectorAll('.trouble-tab').forEach(b => b.classList.toggle('active', b.dataset.tab === currentTroubleTab));
@@ -114,44 +114,98 @@ function initTroubleTabs() {
 }
 
 // [추가] 기타 이슈 목록 그리기 (Trouble 상세 정보 시트 항목 위주)
+// [추가] 기타 이슈 목록 열 정의 (PC 순서 / 모바일 순서)
+const ETC_COLUMNS = {
+    status:   { th: '상태', width: '70px' },
+    occur:    { th: '이슈 발생일', width: '110px' },
+    site:     { th: '사업장', width: '160px' },
+    model:    { th: '모델명', width: '170px' },
+    equip:    { th: '설비명', width: '170px' },
+    det_sn:   { th: '검출기 Serial', width: '160px' },
+    eq_sn:    { th: '설비 Serial', width: '160px' },
+    issue:    { th: '이슈 내용', width: '' },
+    inspector:{ th: '점검자', width: '110px' },
+    share:    { th: '공유', width: '60px' },
+    updated:  { th: '최종 수정', width: '130px' }
+};
+const ETC_ORDER_PC = ['status', 'share', 'occur', 'site', 'model', 'equip', 'det_sn', 'eq_sn', 'issue', 'inspector', 'updated']; // [수정] 공유를 상태 옆으로
+// [추가] 모바일: 상태 → 공유 → 이슈 발생일 → 이슈 내용 → 나머지
+const ETC_ORDER_MOBILE = ['status', 'share', 'occur', 'issue', 'site', 'model', 'equip', 'det_sn', 'eq_sn', 'inspector', 'updated'];
+const etcMobileQuery = window.matchMedia('(max-width: 950px)');
+let lastEtcList = [];
+
+function getEtcColumnOrder() {
+    return etcMobileQuery.matches ? ETC_ORDER_MOBILE : ETC_ORDER_PC;
+}
+
+function renderEtcIssueHeader(order) {
+    const table = document.getElementById('trouble-etc-table');
+    if (!table) return;
+    const colgroup = table.querySelector('colgroup');
+    const headRow = table.querySelector('thead tr');
+    if (colgroup) colgroup.innerHTML = order.map(k => ETC_COLUMNS[k].width ? `<col style="width: ${ETC_COLUMNS[k].width};">` : '<col>').join('');
+    if (headRow) headRow.innerHTML = order.map(k => `<th>${ETC_COLUMNS[k].th}</th>`).join('');
+}
+
 function renderEtcIssueList(list) {
     const tbody = document.getElementById('trouble-etc-tbody');
     if (!tbody) return;
-    if (!list.length) {
-        tbody.innerHTML = '<tr><td colspan="10" class="list-empty-msg" style="padding:30px;">조건에 맞는 기타 이슈가 없습니다. [+ 이슈 추가]로 등록할 수 있습니다.</td></tr>';
+    lastEtcList = list || [];
+    const order = getEtcColumnOrder();
+    renderEtcIssueHeader(order);
+    if (!lastEtcList.length) {
+        tbody.innerHTML = `<tr><td colspan="${order.length}" class="list-empty-msg" style="padding:30px;">조건에 맞는 기타 이슈가 없습니다. [+ 이슈 추가]로 등록할 수 있습니다.</td></tr>`;
         return;
     }
     const firstLine = (v) => String(v || '').split('\n').map(s => s.trim()).filter(Boolean).join(' ');
-    tbody.innerHTML = list.map(t => {
+    const center = (v, title) => `<td style="text-align: center;" title="${escapeHtml(title || '')}">${escapeHtml(v || '-')}</td>`;
+    tbody.innerHTML = lastEtcList.map(t => {
         const sh = parseSheetData(t.sheet_data);
         const done = t.status === '조치완료' || t.status === '기록완료';
         const hasOccur = !!(t.occur_date && String(t.occur_date).trim() !== '' && t.occur_date !== '-');
-        const icon = !hasOccur
-            ? '<span style="color: var(--c-text-muted); font-size: 16px;" title="미기록">○</span>'
+        // [수정] 기타 이슈 상태는 완료 여부만: 조치중(주황) / 조치완료(녹색)
+        // [수정] 작성중(등록 전, 빈 원) / 조치중(등록, 주황) / 조치완료([완료], 녹색)
+        // [추가] 수정 중(30분 수정 시간 진행 중)이면 '수정' 글자로 표시
+        const editUntil = Number(t.edit_until_ms || 0); // [수정] 서버 기준 (모든 계정에 같은 표시)
+        const isEditing = !done && !!t.registered_at && editUntil > Date.now();
+        const icon = isEditing
+            ? '<span style="color: var(--c-blue, #58a6ff); font-size: 12px; font-weight: bold;" title="수정 중 (30분 수정 시간 진행 중)">수정</span>'
+            : t.status === '작성중'
+            ? '<span style="color: var(--c-text-muted); font-size: 16px;" title="작성중 (등록 전)">○</span>'
             : (done
                 ? '<span style="color: var(--c-green); font-size: 16px;" title="조치완료">●</span>'
                 : '<span style="color: var(--c-orange, #f0883e); font-size: 16px;" title="조치중">●</span>');
         const occur = hasOccur ? String(t.occur_date).replace('T', ' ').slice(0, 10) : '-';
         const issue = firstLine(t.situation) || '-';
-        const result = firstLine(sh.result) || '-';
-        const site = [sh.customer, sh.site].filter(Boolean).join(' ') || '-';
+        const site = String(sh.customer || '').trim() || '-'; // [수정] 사업장명만 (Site·Line 제외)
         const share = t.is_shared ? '<span style="color: var(--c-orange, #f0883e); font-weight: bold;" title="Home 이슈 공유 중">공유</span>' : '-';
         const updated = t.updated_at ? `${t.updated_at.slice(2)}${t.updated_by ? `<div style="font-size: 11px; color: var(--c-text-muted);">${escapeHtml(t.updated_by)}</div>` : ''}` : '-';
-        return `<tr data-id="${escapeHtml(t.id)}" style="cursor: pointer;">
-            <td style="text-align: center;">${icon}</td>
-            <td style="text-align: center;">${escapeHtml(occur)}</td>
-            <td style="text-align: center;" title="${escapeHtml(site)}">${escapeHtml(site)}</td>
-            <td style="text-align: center;" title="${escapeHtml(sh.model || '')}">${escapeHtml(sh.model || '-')}</td>
-            <td style="text-align: center;" title="${escapeHtml(sh.equip_name || '')}">${escapeHtml(sh.equip_name || '-')}</td>
-            <td class="etc-ellipsis" title="${escapeHtml(t.situation || '')}">${escapeHtml(issue)}</td>
-            <td class="etc-ellipsis" title="${escapeHtml(sh.result || '')}">${escapeHtml(result)}</td>
-            <td style="text-align: center;" title="${escapeHtml(sh.inspector || '')}">${escapeHtml(sh.inspector || '-')}</td>
-            <td style="text-align: center;">${share}</td>
-            <td style="text-align: center; font-size: 12px;">${updated}</td>
-        </tr>`;
+        const cells = {
+            status: `<td style="text-align: center;">${icon}</td>`,
+            occur: center(occur),
+            site: center(site, site),
+            model: center(sh.model, sh.model),
+            equip: center(sh.equip_name, sh.equip_name),
+            det_sn: center(sh.detector_serial, sh.detector_serial),
+            eq_sn: center(sh.equip_serial, sh.equip_serial),
+            issue: `<td class="etc-ellipsis" title="${escapeHtml(t.situation || '')}">${escapeHtml(issue)}</td>`,
+            inspector: center(sh.inspector, sh.inspector),
+            share: `<td style="text-align: center;">${share}</td>`,
+            updated: `<td style="text-align: center; font-size: 12px;">${updated}</td>`
+        };
+        return `<tr data-id="${escapeHtml(t.id)}" style="cursor: pointer;">${order.map(k => cells[k]).join('')}</tr>`;
     }).join('');
     tbody.querySelectorAll('tr[data-id]').forEach(tr => {
         tr.addEventListener('click', () => openTroubleModal('edit', tr.dataset.id, 'etc'));
+    });
+}
+
+// [추가] PC ↔ 모바일 화면 전환(회전 등) 시 열 순서 다시 그리기
+if (etcMobileQuery.addEventListener) {
+    etcMobileQuery.addEventListener('change', () => {
+        if (document.getElementById('trouble-etc-tbody') && lastEtcList.length) renderEtcIssueList(lastEtcList);
+        // [추가] 위드온 등록 장비 목록도 PC / 모바일 열 순서로 다시 그리기
+        if (document.getElementById('trouble-tbody') && lastTroubleRenderList.length) renderTroubleList(lastTroubleRenderList);
     });
 }
 
@@ -194,13 +248,10 @@ function initTroublePage() {
         console.error('Trouble filter restore error:', e);
     }
 
-    renderTroubleSites();
-    checkQueryStringFilters(); // [수정] 마지막 상태 유지 기능보다 URL 파라미터를 최상위 우선순위로 적용
-    restoreTroubleFilterUI();
-    
-    // [수정] 신규 등록된 비정기 항목이 즉시 반영되도록 항상 최신 목록 fetch
-    fetchTroubles();
-    fetchEtcIssues(); // [추가] 기타 이슈 목록
+    initReportFilters(); // [추가] 사업장·모델·장비 필터
+    // [수정] 비정기 작업 목록(위드온 등록 장비) 삭제 → Trouble Report 목록만 불러옴
+    //  - ?open= / ?work= 는 목록을 받은 뒤 openTroubleFromQueryOnce()에서 처리
+    fetchEtcIssues();
 }
 
 function restoreTroubleFilterUI() {
@@ -260,13 +311,13 @@ function makeSearchableSelect(sel, placeholder) {
 
     const refresh = () => {
         const opt = sel.options[sel.selectedIndex];
-        trigger.textContent = opt ? opt.textContent : '';
+        trigger.textContent = opt ? (opt.dataset.display || opt.textContent) : ''; // [추가] 선택 후 표시 글자 따로 지정 가능
         trigger.title = trigger.textContent;
     };
 
     const renderList = () => {
         const kw = search.value.trim().toLowerCase();
-        const items = Array.from(sel.options).filter(o => !kw || o.value === 'ALL' || o.textContent.toLowerCase().includes(kw));
+        const items = Array.from(sel.options).filter(o => !kw || o.value === 'ALL' || (o.dataset.search || o.textContent).toLowerCase().includes(kw));
         if (!items.length || (kw && items.every(o => o.value === 'ALL'))) {
             list.innerHTML = items.map(o => `<li class="ss-item" data-value="${escapeHtml(o.value)}">${escapeHtml(o.textContent)}</li>`).join('')
                 + '<li class="ss-empty">검색 결과가 없습니다.</li>';
@@ -549,8 +600,9 @@ function renderTroubleEquips(siteGroup, model) {
         const custEquipName = (detailData.setup && detailData.setup.custEquipName) ? detailData.setup.custEquipName : '';
         const subText = custEquipName ? ` [${custEquipName}]` : (serial ? ` [${serial}]` : '');
 
-        // 장비별 실질 소속 사업장명을 함께 표기
-        html += `<option value="${escapeHtml(item.equip)}">${escapeHtml(item.site)} · ${escapeHtml(displayName)}${escapeHtml(subText)}</option>`;
+        // [수정] 화면에는 장비명만 표시 (사업장명은 표시하지 않고 검색에만 사용)
+        const searchText = `${item.site} ${displayName}${subText}`;
+        html += `<option value="${escapeHtml(item.equip)}" data-search="${escapeHtml(searchText)}">${escapeHtml(displayName)}${escapeHtml(subText)}</option>`;
     });
     equipSel.innerHTML = html;
     equipSel.value = 'ALL';
@@ -644,10 +696,24 @@ function applyTroubleFilter() {
                 const sh = parseSheetData(t.sheet_data);
                 const text = [sh.customer, sh.site, sh.line, sh.model, sh.equip_name, sh.equip_serial, sh.detector_serial,
                     sh.inspector, sh.dept, sh.dept_manager, sh.inspection, sh.result,
-                    t.situation, t.symptom, t.cause, t.measure, t.trouble_details].join(' ').toLowerCase();
+                    t.situation, t.symptom, t.cause, t.measure, t.trouble_details,
+                    t.updated_by, t.registered_by].join(' ').toLowerCase(); // [추가] 최종 수정자·등록자 이름으로도 검색
                 return text.includes(kw);
             });
         }
+        // [추가] 사업장·모델·장비 필터
+        const rf = getReportFilter();
+        if (rf.site || rf.model || rf.equip) {
+            filtered = filtered.filter(t => {
+                const sh = parseSheetData(t.sheet_data);
+                return reportFilterMatch('site', sh, rf.site)
+                    && reportFilterMatch('model', sh, rf.model)
+                    && reportFilterMatch('equip', sh, rf.equip);
+            });
+        }
+        // [추가] 건수 요약 (날짜·검색 조건 기준), 카드를 누르면 상태로 한 번 더 거름
+        renderTroubleSummary(filtered);
+        if (troubleStatusFilter) filtered = filtered.filter(t => troubleSummaryMatch(t, troubleStatusFilter));
         renderEtcIssueList(filtered);
         return;
     }
@@ -732,7 +798,7 @@ function setupTroubleEvents() {
 
     // 사진 첨부 로직 (용량 및 확장자 검사)
     const imageInput = document.getElementById('trouble-modal-image');
-    // [수정] 사진 첨부: 첨부 자료 페이지에 이미지 추가 (PNG/JPG, 1장 500KB, 최대 10장)
+    // [수정] 사진 첨부: 첨부 자료 페이지에 이미지 추가 (PNG/JPG, 1장 1MB, 최대 10장)
     if (imageInput) {
         imageInput.addEventListener('change', function () {
             const files = Array.from(this.files || []);
@@ -743,17 +809,55 @@ function setupTroubleEvents() {
 
     setupTroubleSheetEvents();
     setupTroubleShareEvent(); // [추가] 이슈 내부 공유 버튼
+    setupEquipWorkLoader(); // [추가] 기타 이슈: 장비 작업 불러오기
+    setupTroubleDeleteEvent(); // [추가] 최종 관리자: Trouble 시트 삭제
+    setupTroubleRegisterEvent(); // [추가] 등록 버튼
+    setupTroubleCompleteEvent(); // [추가] 완료 버튼
+    const btnEditDone = document.getElementById('btn-edit-done-trouble');
+    if (btnEditDone && !btnEditDone.dataset.bound) {
+        btnEditDone.dataset.bound = '1';
+        btnEditDone.addEventListener('click', () => finishTroubleEditSession(false)); // [추가] 수정완료: 저장 후 수정 종료
+    }
     setupTroubleExportEvents(); // [추가] PDF 출력 / 이미지 복사
 
     // 모달 내부 저장 버튼 클릭
     const btnSave = document.getElementById('btn-save-trouble');
     if (btnSave) {
         btnSave.addEventListener('click', () => {
+            // [추가] 등록된 Trouble: 관리자 이상만, [수정] → 30분 동안 수정 가능 / [수정완료] → 저장 후 수정 종료
+            if (isCurrentTroubleRegistered()) {
+                if (!troubleEditSession) {
+                    const editDenied = troubleManageDeniedReason(getCurrentTroubleItem(), '[수정]'); // [수정] 해당 사업장 관리자만
+                    if (editDenied) {
+                        alert(editDenied);
+                        return;
+                    }
+                    startTroubleEditSession(); // [수정] → 30분 수정 시작 (그 동안은 일반 계정도 수정 가능)
+                    return;
+                }
+                // [수정] 수정 중 [저장]: 저장만 하고 수정은 계속 (끝내려면 [수정완료])
+                if (!checkTroubleImagesReady() || !checkTroubleRequired()) return;
+                const editorName = sessionStorage.getItem('userName') || sessionStorage.getItem('userId') || '로그인 사용자';
+                if (!confirm(`저장하면 저장한 사람(${editorName})과 시각이 최종 수정 이력으로 남습니다.\n(수정은 계속할 수 있고, 끝내려면 [수정완료]를 누르세요.)\n저장하시겠습니까?`)) return;
+                saveTroubleDetail({ keepOpen: true }).then(ok => {
+                    if (!ok) return;
+                    if (typeof window.loadHomeTroubleShares === 'function') window.loadHomeTroubleShares();
+                    alert('저장되었습니다.');
+                });
+                return;
+            }
             if (!checkTroubleImagesReady()) return;
+            if (document.getElementById('trouble-detail-modal').dataset.source === 'etc' && !checkTroubleRequired()) return; // [추가] 필수 항목
             // [추가] 저장한 사람이 이력으로 남는다는 확인 팝업
             const saverName = sessionStorage.getItem('userName') || sessionStorage.getItem('userId') || '로그인 사용자';
-            if (!confirm(`저장하면 저장한 사람(${saverName})과 저장 시각이 최종 수정 이력으로 남습니다.\n저장하시겠습니까?`)) return;
-            saveTroubleDetail({ keepOpen: false });
+            const verb = '저장';
+            if (!confirm(`${verb}하면 ${verb}한 사람(${saverName})과 시각이 최종 수정 이력으로 남습니다.\n${verb}하시겠습니까?`)) return;
+            // [수정] 저장 후 창을 닫지 않고 최종 수정 일자·버튼만 갱신
+            saveTroubleDetail({ keepOpen: true }).then(ok => {
+                if (!ok) return;
+                if (typeof window.loadHomeTroubleShares === 'function') window.loadHomeTroubleShares(); // Home 공유 카드 갱신
+                alert(`${verb}되었습니다.`);
+            });
         });
     }
 
@@ -900,13 +1004,23 @@ function openTroubleModal(mode, id = null, source = null) {
     const title = document.getElementById('trouble-modal-title');
     if (title) {
         title.textContent = source === 'etc'
-            ? (mode === 'add' ? '기타 이슈 등록' : '기타 이슈 상세 정보')
+            ? (mode === 'add' ? 'Trouble 등록' : 'Trouble 상세 정보')
             : (mode === 'add' ? 'Trouble 등록' : 'Trouble 상세 정보');
     }
 
+    stopTroubleEditSession(); // [수정] 화면 타이머만 멈춤 (수정 가능 시간은 서버에 남아 다시 열면 이어짐)
     modal.dataset.mode = mode;
     modal.dataset.troubleId = id || '';
     modal.dataset.source = source || '';
+    // [추가] 위드온 등록 장비는 사업장·모델명·설비명·설비 Serial을 장비 정보 그대로 (수정 불가)
+    //  - 기타 이슈는 장비 정보가 없으므로 직접 입력 가능
+    ['customer', 'model', 'equip_name', 'equip_serial'].forEach(key => {
+        const el = document.querySelector(`#trouble-sheet [data-sheet="${key}"]`);
+        if (el) el.readOnly = (source !== 'etc');
+    });
+    placeTroubleUpdatedInfo(); // [추가] 최종 수정 일자·작성자를 제목 줄에
+    placeTroubleStateBadge(); // [추가] 모바일: 상태(작성중/조치중/조치완료)를 제목 오른쪽에
+    clearTroubleRequiredMarks(); // [추가] 필수 항목 빨간 표시 초기화
     modal.dataset.equipId = '';
 
     // 사진 첨부 초기화
@@ -962,10 +1076,8 @@ function openTroubleModal(mode, id = null, source = null) {
             if (equipInput) equipInput.value = troubleData.equip || '';
 
             if (occurDateInput && troubleData.occur_date) {
-                let dStr = troubleData.occur_date;
-                // 날짜(YYYY-MM-DD)만 있는 경우 시간 포맷을 맞춰줌
-                if (dStr.length === 10) dStr += 'T00:00';
-                occurDateInput.value = dStr.substring(0, 16);
+                // [수정] 이슈 발생일은 일자만 (예전 '일자T시간' 값은 일자만 사용)
+                occurDateInput.value = String(troubleData.occur_date).substring(0, 10);
             }
             if (actionDateInput && troubleData.action_date) {
                 actionDateInput.value = troubleData.action_date.substring(0, 10);
@@ -1002,6 +1114,11 @@ function openTroubleModal(mode, id = null, source = null) {
         troubleImageRequestSeq++; // 진행 중인 이미지 불러오기 무시
         setTroubleImagesState('1');
     }
+
+    prepareEtcEquipPicker(source); // [추가] 기타 이슈: 사업장·설비명 등록 장비 선택 / 직접입력
+    updateTroubleDeleteButton(); // [추가] 최종 관리자: 삭제 버튼
+    resumeTroubleEditSession(); // [추가] 수정 중이던 Trouble이면 남은 시간 이어서
+    updateTroubleRegisterButtons(); // [추가] 등록 / 저장 / 수정 / 완료 버튼
 
     if (modal) {
         modal.style.display = 'flex';
@@ -1077,13 +1194,37 @@ function bindTroubleContentAndImage(data, excludeMemo = false) {
 function closeTroubleModal() {
     const modal = document.getElementById('trouble-detail-modal');
     if (modal) modal.style.display = 'none';
+    stopTroubleEditSession(); // [수정] 창을 닫아도 수정 가능 시간 유지 (서버 기준, 다시 열면 이어서 수정)
+}
+
+// [추가] 위드온 등록 장비 목록 열 정의 (PC는 기존 순서, 모바일은 상태 → 공유 → 작업일 → Trouble 내용 → ...)
+const WITHON_COLUMN_TITLES = {
+    status: '조치여부', date: '작업일(조치일)', site: '사업장', equip: '장비명', type: '작업 구분',
+    dt1: '세부 구분1', dt2: '세부 구분2', dt3: '세부 구분3', check: '점검 항목',
+    content: 'Trouble 내용 (상황)', worker: '조치자', share: '공유'
+};
+const WITHON_ORDER_PC = ['status', 'date', 'site', 'equip', 'type', 'dt1', 'dt2', 'dt3', 'check', 'content', 'worker', 'share'];
+const WITHON_ORDER_MOBILE = ['status', 'share', 'date', 'content', 'site', 'equip', 'type', 'dt1', 'dt2', 'dt3', 'check', 'worker'];
+let lastTroubleRenderList = [];
+
+function renderTroubleListHeader(order) {
+    const headRow = document.querySelector('#trouble-table thead tr');
+    if (!headRow) return;
+    const mobile = order === WITHON_ORDER_MOBILE;
+    headRow.innerHTML = order.map((k, i) => {
+        const title = (k === 'status' && mobile) ? '상태' : WITHON_COLUMN_TITLES[k];
+        return i === 0 ? `<th style="width: 70px;">${title}</th>` : `<th>${title}</th>`;
+    }).join('');
 }
 
 function renderTroubleList(dataList = []) {
     const tbody = document.getElementById('trouble-tbody');
+    lastTroubleRenderList = dataList || [];
+    const order = etcMobileQuery.matches ? WITHON_ORDER_MOBILE : WITHON_ORDER_PC;
+    renderTroubleListHeader(order);
     if (tbody) {
         if (dataList.length === 0) {
-            tbody.innerHTML = '<tr><td colspan="11" class="list-empty-msg" style="padding:30px;">조건에 맞는 Trouble 이력이 없습니다.</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="12" class="list-empty-msg" style="padding:30px;">조건에 맞는 Trouble 이력이 없습니다.</td></tr>';
             return;
         }
         tbody.innerHTML = dataList.map(t => {
@@ -1205,31 +1346,33 @@ function renderTroubleList(dataList = []) {
             let displayContent = sitText || (t.trouble_details && t.trouble_details !== '-' ? t.trouble_details : '') || (t.memo && t.memo !== '-' ? t.memo : '-');
             if (!displayContent || displayContent === '-') displayContent = '-';
 
-            // [수정] 기록여부: 미기록(빈 원) / 조치중(주황불) / 조치완료(녹색불, 이전 '기록완료' 포함)
-            const hasOccur = !!(t.occur_date && String(t.occur_date).trim() !== '' && t.occur_date !== '-');
+            // [수정] 조치여부(모바일: 상태): 상세 정보의 완료 여부 그대로 표시
+            //  - 조치완료(녹색불, 이전 '기록완료' 포함) / 조치중(주황불) / 미기록(빈 원)
             let recordIcon = '<span style="color: var(--c-text-muted); font-size: 16px;" title="미기록">○</span>';
-            if (hasOccur || t.status === '조치중' || t.status === '조치완료' || t.status === '기록완료') {
-                recordIcon = (t.status === '조치완료' || t.status === '기록완료')
-                    ? '<span style="color: var(--c-green); font-size: 16px;" title="조치완료">●</span>'
-                    : '<span style="color: var(--c-orange, #f0883e); font-size: 16px;" title="조치중">●</span>';
+            if (t.status === '조치완료' || t.status === '기록완료') {
+                recordIcon = '<span style="color: var(--c-green); font-size: 16px;" title="조치완료">●</span>';
+            } else if (t.status === '조치중') {
+                recordIcon = '<span style="color: var(--c-orange, #f0883e); font-size: 16px;" title="조치중">●</span>';
             }
 
-            return `<tr data-id="${t.id}" data-source="${t.source || 'trouble'}" style="cursor: pointer;">
-                <td style="text-align: center;">${recordIcon}</td>
-                <td style="text-align: center;">${t.action_date || t.occur_date || '-'}</td>
-                <td style="text-align: center;">${escapeHtml(t.site || '-')}</td>
-                <td style="text-align: left; padding-left: 10px;">
+            const cells = {
+                status: `<td style="text-align: center;">${recordIcon}</td>`,
+                date: `<td style="text-align: center;">${t.action_date || t.occur_date || '-'}</td>`,
+                site: `<td style="text-align: center;">${escapeHtml(t.site || '-')}</td>`,
+                equip: `<td style="text-align: left; padding-left: 10px;">
                     <div style="font-weight: bold;">${equipMain}</div>
                     ${equipSubHtml}
-                </td>
-                <td style="text-align: center;">${escapeHtml(t.type || '-')}</td>
-                <td style="text-align: center;">${escapeHtml(dt1)}</td>
-                <td style="text-align: center;">${escapeHtml(dt2)}</td>
-                <td style="text-align: center;">${escapeHtml(dt3)}</td>
-                <td style="text-align: left; padding-left: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="${escapeHtml(t.check_item || '')}">${escapeHtml(displayCheckItem)}</td>
-                <td style="text-align: left; padding-left: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="${escapeHtml(tooltipContent)}">${escapeHtml(displayContent)}</td>
-                <td style="text-align: center;">${escapeHtml(t.worker || '-')}</td>
-            </tr>`;
+                </td>`,
+                type: `<td style="text-align: center;">${escapeHtml(t.type || '-')}</td>`,
+                dt1: `<td style="text-align: center;">${escapeHtml(dt1)}</td>`,
+                dt2: `<td style="text-align: center;">${escapeHtml(dt2)}</td>`,
+                dt3: `<td style="text-align: center;">${escapeHtml(dt3)}</td>`,
+                check: `<td style="text-align: left; padding-left: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="${escapeHtml(t.check_item || '')}">${escapeHtml(displayCheckItem)}</td>`,
+                content: `<td style="text-align: left; padding-left: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="${escapeHtml(tooltipContent)}">${escapeHtml(displayContent)}</td>`,
+                worker: `<td style="text-align: center;">${escapeHtml(t.worker || '-')}</td>`,
+                share: `<td style="text-align: center;">${t.is_shared ? '<span style="color: var(--c-orange, #f0883e); font-weight: bold;" title="Home 이슈 공유 중">공유</span>' : '-'}</td>`
+            };
+            return `<tr data-id="${t.id}" data-source="${t.source || 'trouble'}" style="cursor: pointer;">${order.map(k => cells[k]).join('')}</tr>`;
         }).join('');
 
         // 리스트 행 클릭 시 상세 모달 열기 이벤트 바인딩
@@ -1355,12 +1498,13 @@ function checkTroubleImagesReady() {
     return true;
 }
 
-function saveTroubleDetail({ keepOpen = false } = {}) {
+function saveTroubleDetail({ keepOpen = false, register = false } = {}) {
     const modal = document.getElementById('trouble-detail-modal');
     const mode = modal.dataset.mode || 'add';
     const troubleId = modal.dataset.troubleId || Date.now();
     const equipId = modal.dataset.equipId || '';
     const source = modal.dataset.source || 'trouble';
+    if (source === 'etc' && !checkTroubleRequired()) return Promise.resolve(false); // [추가] 사업장·설비명 필수
 
     // [추가] 5개 항목(JSON) 및 진행경과(memo) 분리 수집
     const situationEl = document.getElementById('trouble-modal-situation');
@@ -1382,7 +1526,8 @@ function saveTroubleDetail({ keepOpen = false } = {}) {
     const occurDateVal = document.getElementById('trouble-modal-occur-date') ? document.getElementById('trouble-modal-occur-date').value : '';
     // [수정] 완료 여부: 발생 일시가 있으면 선택한 값(조치중 / 조치완료), 없으면 미기록
     const statusSel = document.getElementById('trouble-modal-status');
-    const statusVal = (occurDateVal && occurDateVal.trim() !== '' && occurDateVal !== '-')
+    // [수정] 기타 이슈는 발생일과 상관없이 선택한 완료 여부(조치중 / 조치완료) 그대로
+    const statusVal = (source === 'etc' || (occurDateVal && occurDateVal.trim() !== '' && occurDateVal !== '-'))
         ? (statusSel && statusSel.value ? statusSel.value : '조치중') : '미기록';
 
     // [독립 저장 및 오염 방지] 5개 항목은 오직 trouble_log의 전용 컬럼으로만 저장
@@ -1414,6 +1559,7 @@ function saveTroubleDetail({ keepOpen = false } = {}) {
     if (dt2El && dt2El.value) payload.detail_type2 = dt2El.value;
     if (dt3El && dt3El.value) payload.detail_type3 = dt3El.value;
 
+    if (register) payload.register = true; // [추가] 등록
     const action = mode === 'add' ? 'CREATE' : 'UPDATE';
     const isEtc = source === 'etc'; // [추가] 기타 이슈: 장비·작업 이력과 연결하지 않는 전용 API
     const url = isEtc ? '/api/trouble/etc' : '/api/trouble/crud';
@@ -1439,6 +1585,8 @@ function saveTroubleDetail({ keepOpen = false } = {}) {
                 return reload().then(() => {
                     const t = findTroubleItem(savedId, source);
                     if (t) setTroubleUpdatedInfo(t.updated_at, t.updated_by);
+                    updateTroubleRegisterButtons(); // [추가] 등록 후 [저장] → [수정]
+                    updateTroubleDeleteButton();
                     return true;
                 });
             }
@@ -1672,7 +1820,8 @@ function setupTroubleShareEvent() {
         if (!confirm(msg)) return;
         btn.disabled = true;
         // [수정] 공유 전에 현재 입력 내용 저장 (이슈 내용 등을 저장하지 않고 공유하는 것 방지)
-        const before = toShare ? saveTroubleDetail({ keepOpen: true }) : Promise.resolve(true);
+        const canSave = !isCurrentTroubleRegistered() || !!troubleEditSession; // [수정] 등록된 Trouble은 수정 시간 안에서만 저장
+        const before = (toShare && canSave) ? saveTroubleDetail({ keepOpen: true }) : Promise.resolve(true);
         before
             .then(saved => {
                 if (!saved) throw new Error('저장하지 못해 공유하지 않았습니다.');
@@ -1689,6 +1838,7 @@ function setupTroubleShareEvent() {
                 const t = findTroubleItem(id, src);
                 if (t) { t.is_shared = d.is_shared; t.shared_by = d.shared_by; t.shared_at = d.shared_at; }
                 setTroubleShareButton(true, d.is_shared, d.shared_by, d.shared_at);
+                if (isTroubleListPage()) applyTroubleFilter(); // [추가] 목록의 공유 표시 갱신
                 if (typeof window.loadHomeTroubleShares === 'function') window.loadHomeTroubleShares(); // Home 공유 카드 갱신
                 alert(d.is_shared ? '저장 후 이슈 내부 공유되었습니다.' : '공유를 해제했습니다.');
             })
@@ -1702,14 +1852,65 @@ function setupTroubleShareEvent() {
 
 // [추가] /trouble?open=<id> 로 들어오면 해당 Trouble 상세 정보를 한 번 열기
 let troubleOpenFromQueryDone = false;
+// [수정] 주소로 넘어온 경우 Trouble 상세 정보 열기
+//  - ?open=ID : Home 'Trouble 이슈 공유' 등에서 해당 Trouble 바로 열기
+//  - ?work=ID(&orig=원본작업ID) : 작업 상세 정보 'Trouble 이력 작성'
+//      그 작업으로 작성한 Trouble(예전 기록 포함)이 있으면 열고, 없으면 새로 등록 + 작업 내용 불러오기
 function openTroubleFromQueryOnce() {
     if (troubleOpenFromQueryDone) return;
     troubleOpenFromQueryDone = true;
-    const openId = new URLSearchParams(window.location.search).get('open');
-    if (!openId) return;
-    const t = findTroubleItem(openId, 'trouble');
-    if (t) openTroubleModal('edit', t.id, 'trouble');
-    else alert('공유된 Trouble 이력을 찾을 수 없습니다. (삭제되었거나 다른 작업으로 옮겨졌을 수 있습니다.)');
+    const params = new URLSearchParams(window.location.search);
+    const openId = params.get('open');
+    const workId = params.get('work');
+    const origId = params.get('orig');
+    if (openId) {
+        const t = findTroubleItem(openId, 'etc');
+        if (t) openTroubleModal('edit', t.id, 'etc');
+        else alert('Trouble 이력을 찾을 수 없습니다. (삭제되었을 수 있습니다.)');
+        return;
+    }
+    if (!workId) return;
+    openTroubleForWorkLoaded(workId, origId);
+}
+
+// [추가] 작업에서 Trouble 열기: 그 작업으로 작성한 Trouble이 있으면 열고, 없으면 새로 등록 + 작업 내용 불러오기
+function openTroubleForWorkLoaded(workId, origId) {
+    const existing = [workId, origId].filter(Boolean).map(id => findTroubleItem(id, 'etc')).find(Boolean)
+        || allEtcIssues.find(t => parseSheetData(t.sheet_data).work_ref === String(workId));
+    if (existing) {
+        openTroubleModal('edit', existing.id, 'etc');
+        return;
+    }
+    openTroubleModal('add', null, 'etc');
+    equipWorkCache = null; // 방금 완료한 작업도 포함되도록 작업 목록 새로 받기
+    Promise.all([fetchEquipWorks(), loadEtcEquipList()]).then(([works]) => {
+        const w = (works || []).find(x => String(x.id) === String(workId));
+        if (!w) {
+            alert('작업 내용을 찾을 수 없습니다. [장비 작업 불러오기]로 선택해 주세요.');
+            return;
+        }
+        renderEtcSiteOptions(etcEquipListCache || []);
+        applyEquipWork(w);
+        const ref = etcSheetField('work_ref');
+        if (ref) ref.value = String(w.id);
+    }).catch(err => console.error(err));
+}
+
+// [추가] 다른 화면(Home 등)의 작업 상세 정보 [Trouble 등록]: 이동하지 않고 그 자리에서 Trouble 창 열기
+window.openTroubleForWork = function (workId, origId) {
+    if (!document.getElementById('trouble-detail-modal')) return false;
+    fetchEtcIssues().then(() => openTroubleForWorkLoaded(workId, origId));
+    return true;
+};
+
+// [수정] 최종 수정 표시 위치: 위드온 등록 장비·기타 이슈 모두 창 제목 줄(제목 오른쪽, 닫기 버튼 왼쪽)
+function placeTroubleUpdatedInfo() {
+    const el = document.getElementById('trouble-modal-updated');
+    if (!el) return;
+    const header = document.querySelector('#trouble-detail-modal .modal-header');
+    const closeBtn = document.getElementById('btn-close-trouble-modal');
+    if (header && closeBtn && el.parentNode !== header) header.insertBefore(el, closeBtn);
+    el.classList.add('ts-updated-header');
 }
 
 // [추가] 상세 정보 창 오른쪽 위 최종 수정일 · 수정자 표시
@@ -1743,6 +1944,8 @@ function setTroubleImagesState(state) {
         btnSave.disabled = state === 'loading';
         btnSave.textContent = state === 'loading' ? '이미지 불러오는 중...' : '저장';
     }
+    // [수정] 이미지를 다 받은 뒤 단계에 맞는 버튼으로 다시 표시 (등록 후 [수정], 수정 중 [저장] 등)
+    if (state !== 'loading') updateTroubleRegisterButtons();
 }
 
 function loadTroubleImages(id, source) {
@@ -1789,10 +1992,10 @@ function collectTroubleSheet() {
 
 /* --------------------------------------------------------------------------
    [추가] 이상 현상 / 조치내용 칸 이미지 붙여넣기 (캡처 이미지용)
-   - 형식: PNG, JPG만 / 1장 최대 500KB / 칸당 최대 5장 / 시트 전체 최대 10MB
+   - 형식: PNG, JPG만 / 1장 최대 1MB / 칸당 최대 5장 / 시트 전체 최대 10MB
    -------------------------------------------------------------------------- */
 const SHEET_IMG_TYPES = ['image/png', 'image/jpeg'];
-const SHEET_IMG_MAX_BYTES = 500 * 1024; // 1장 최대 500KB
+const SHEET_IMG_MAX_BYTES = 1024 * 1024; // [수정] 1장 최대 1MB
 const SHEET_IMG_MAX_PER_FIELD = 5;
 const SHEET_IMG_MAX_TOTAL_BYTES = 10 * 1024 * 1024;
 const SHEET_IMG_FIELD_BY_ID = {
@@ -1830,7 +2033,7 @@ function ensureSheetImageLists() {
             list.className = 'ts-img-list';
             list.dataset.imgKey = key;
             t.insertAdjacentElement('afterend', list);
-            if (!t.placeholder) t.placeholder = '내용 입력 · 캡처 이미지는 Ctrl+V로 붙여넣기 (PNG/JPG, 500KB 이하)';
+            if (!t.placeholder) t.placeholder = '내용 입력 · 캡처 이미지는 Ctrl+V로 붙여넣기 (PNG/JPG, 1MB 이하)';
         }
     });
 }
@@ -1898,7 +2101,7 @@ function addSheetImageFiles(files, list) {
             continue;
         }
         if (file.size > SHEET_IMG_MAX_BYTES) {
-            alert(`이미지 용량은 1장당 최대 500KB까지 가능합니다.\n(현재 ${Math.ceil(file.size / 1024)}KB - 필요한 부분만 작게 캡처해 주세요.)`);
+            alert(`이미지 용량은 1장당 최대 1MB까지 가능합니다.\n(현재 ${(file.size / 1024 / 1024).toFixed(1)}MB - 필요한 부분만 작게 캡처해 주세요.)`);
             continue;
         }
         if (pendingCount >= max) {
@@ -1921,6 +2124,7 @@ function addSheetImageFiles(files, list) {
 }
 
 function handleSheetImagePaste(e) {
+    if (isTroubleSheetLocked()) return; // [추가] 등록된 Trouble은 수정 중일 때만
     let textarea = e.target;
     // 첨부 자료 페이지는 글 입력칸이 아닌 곳을 클릭한 상태에서도 붙여넣기 가능
     if (!textarea || textarea.tagName !== 'TEXTAREA') {
@@ -1991,4 +2195,1080 @@ function setupTroubleSheetEvents() {
             if (e.target && e.target.tagName === 'TEXTAREA') adjustTextareaHeight(e.target);
         });
     }
+}
+
+/* --------------------------------------------------------------------------
+   [추가] 기타 이슈 사업장·설비명 선택
+   - 등록된 장비(ADMIN 장비 정보)를 검색 드롭다운으로 선택 → 모델명·Serial 등 자동 입력
+   - [직접입력] 버튼을 누르면 글자로 직접 입력 ([목록선택]으로 다시 돌아감)
+   - 위드온 등록 장비 상세 정보에서는 사용하지 않음
+   -------------------------------------------------------------------------- */
+let etcEquipListCache = null;
+let etcPickerReady = false;
+
+function loadEtcEquipList() {
+    if (etcEquipListCache) return Promise.resolve(etcEquipListCache);
+    return fetch('/api/equipment')
+        .then(res => res.json())
+        .then(list => {
+            etcEquipListCache = Array.isArray(list) ? list.filter(e => (e.name || '').trim() !== '기타(ETC)') : [];
+            return etcEquipListCache;
+        })
+        .catch(err => {
+            console.error('장비 목록 불러오기 실패:', err);
+            return [];
+        });
+}
+
+function etcSheetField(key) {
+    return document.querySelector(`#trouble-sheet [data-sheet="${key}"]`);
+}
+
+function etcEquipLabel(e) {
+    const name = e.model_abbr || e.name || '';
+    const sub = e.cust_equip_name ? ` [${e.cust_equip_name}]` : (e.serial_no ? ` (${e.serial_no})` : '');
+    return name + sub;
+}
+
+// [추가] 시트 설비명 칸에 들어갈 값: 고객사 장비명 (없으면 모델 + Serial)
+function etcEquipSheetName(e) {
+    return (e.cust_equip_name || '').trim() || etcEquipLabel(e);
+}
+
+function etcPickCell(kind) {
+    return document.querySelector(`#trouble-sheet [data-pick-cell="${kind}"]`);
+}
+
+function setEtcPickMode(kind, pick) {
+    const cell = etcPickCell(kind);
+    if (!cell) return;
+    cell.classList.toggle('pick-mode', pick);
+    const btn = cell.querySelector('.ts-pick-toggle');
+    if (btn) btn.textContent = pick ? '직접입력' : '목록선택';
+}
+
+function renderEtcSiteOptions(list) {
+    const sel = document.getElementById('ts-pick-site');
+    if (!sel) return;
+    const sites = Array.from(new Set(list.map(e => (e.site_name || '').trim()).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'ko'));
+    sel.innerHTML = '<option value="">사업장 선택</option>'
+        + sites.map(s => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join('');
+}
+
+function renderEtcEquipOptions(list, site) {
+    const sel = document.getElementById('ts-pick-equip');
+    if (!sel) return;
+    const items = site ? list.filter(e => (e.site_name || '').trim() === site) : list;
+    sel.innerHTML = '<option value="">설비 선택</option>' + items.map(e => {
+        const label = site ? etcEquipLabel(e) : `${e.site_name || '-'} · ${etcEquipLabel(e)}`;
+        const search = [e.site_name, e.model_abbr, e.name, e.cust_equip_name, e.serial_no].filter(Boolean).join(' ');
+        // [수정] 목록에는 모델 + 고객사 장비명, 선택 후에는 고객사 장비명만 표시
+        return `<option value="${escapeHtml(e.id)}" data-search="${escapeHtml(search)}" data-display="${escapeHtml(etcEquipSheetName(e))}">${escapeHtml(label)}</option>`;
+    }).join('');
+}
+
+function applyEtcEquip(e) {
+    const set = (key, v) => { const el = etcSheetField(key); if (el) el.value = v || ''; };
+    const lineParts = [e.floor, e.detail_loc].map(v => String(v || '').trim()).filter(Boolean);
+    set('equip_ref', e.id);
+    set('customer', e.site_name);
+    set('site', e.building);
+    set('line', lineParts.join(' '));
+    set('equip_name', etcEquipSheetName(e)); // [수정] 고객사 장비명만
+    set('model', e.model_name || e.name);
+    set('delivery', e.delivery_date);
+    set('equip_serial', e.serial_no);
+}
+
+function initEtcPicker() {
+    if (etcPickerReady) return;
+    const siteSel = document.getElementById('ts-pick-site');
+    const equipSel = document.getElementById('ts-pick-equip');
+    if (!siteSel || !equipSel) return;
+    etcPickerReady = true;
+
+    const sitePicker = makeSearchableSelect(siteSel, '사업장 검색...');
+    const equipPicker = makeSearchableSelect(equipSel, '설비명, 모델, Serial 검색...');
+    document.addEventListener('click', () => {
+        if (sitePicker) sitePicker.close();
+        if (equipPicker) equipPicker.close();
+    });
+
+    siteSel.addEventListener('change', () => {
+        const list = etcEquipListCache || [];
+        const site = siteSel.value;
+        const customer = etcSheetField('customer');
+        if (customer) customer.value = site;
+        // 다른 사업장을 고르면 선택했던 설비는 해제
+        const ref = etcSheetField('equip_ref');
+        const cur = list.find(e => ref && e.id === ref.value);
+        if (cur && (cur.site_name || '').trim() !== site) {
+            ref.value = '';
+            equipSel.value = '';
+        }
+        renderEtcEquipOptions(list, site);
+        equipSel.value = (ref && ref.value) || '';
+        troubleSearchableSelects.forEach(x => x.refresh());
+    });
+
+    equipSel.addEventListener('change', () => {
+        const list = etcEquipListCache || [];
+        const e = list.find(x => x.id === equipSel.value);
+        if (!e) {
+            const ref = etcSheetField('equip_ref');
+            if (ref) ref.value = '';
+            return;
+        }
+        applyEtcEquip(e);
+        const site = (e.site_name || '').trim();
+        setEtcPickMode('site', true);
+        siteSel.value = site;
+        renderEtcEquipOptions(list, site);
+        equipSel.value = e.id;
+        troubleSearchableSelects.forEach(x => x.refresh());
+        setTimeout(adjustAllTextareaHeights, 0);
+    });
+
+    document.querySelectorAll('#trouble-sheet [data-pick-toggle]').forEach(btn => {
+        btn.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            const kind = btn.dataset.pickToggle;
+            const cell = etcPickCell(kind);
+            const toManual = cell && cell.classList.contains('pick-mode');
+            setEtcPickMode(kind, !toManual);
+            if (toManual) {
+                // 직접입력: 등록 장비 연결 해제, 입력 칸으로 이동
+                if (kind === 'equip') {
+                    const ref = etcSheetField('equip_ref');
+                    if (ref) ref.value = '';
+                    equipSel.value = '';
+                }
+                const input = cell.querySelector('.ts-input');
+                if (input) input.focus();
+            }
+            troubleSearchableSelects.forEach(x => x.refresh());
+        });
+    });
+}
+
+function prepareEtcEquipPicker(source) {
+    if (source !== 'etc') return;
+    initEtcPicker();
+    const siteSel = document.getElementById('ts-pick-site');
+    const equipSel = document.getElementById('ts-pick-equip');
+    if (!siteSel || !equipSel) return;
+    const modal = document.getElementById('trouble-detail-modal');
+    const openedId = modal ? modal.dataset.troubleId : '';
+
+    // 목록을 받기 전에는 저장값 그대로 보이도록 일단 직접입력 상태
+    setEtcPickMode('site', false);
+    setEtcPickMode('equip', false);
+
+    loadEtcEquipList().then(list => {
+        // 불러오는 사이 다른 건을 열었으면 무시
+        if (!modal || modal.dataset.troubleId !== openedId || modal.dataset.source !== 'etc') return;
+        renderEtcSiteOptions(list);
+        const customer = (etcSheetField('customer') || {}).value || '';
+        const ref = (etcSheetField('equip_ref') || {}).value || '';
+        const equipName = (etcSheetField('equip_name') || {}).value || '';
+        const sites = Array.from(siteSel.options).map(o => o.value);
+
+        const sitePick = !customer || sites.includes(customer);
+        setEtcPickMode('site', sitePick);
+        siteSel.value = sitePick ? customer : '';
+        renderEtcEquipOptions(list, sitePick ? customer : '');
+
+        const matched = list.find(e => e.id === ref);
+        const equipPick = !!matched || !equipName;
+        setEtcPickMode('equip', equipPick);
+        equipSel.value = matched ? matched.id : '';
+        troubleSearchableSelects.forEach(x => x.refresh());
+    });
+}
+
+/* --------------------------------------------------------------------------
+   [추가] 기타 이슈 '장비 작업 불러오기'
+   - 운영관리에서 완료 처리된 작업 목록을 검색해서 고르면 시트에 입력
+   - 장비 정보(사업장·설비명·모델·Serial 등), 이슈 발생일(작업일), 점검자(작업자),
+     이슈 내용(작업 내용), 발생 증상 / 발생 원인 / 조치내용(증상·원인·조치사항)
+   -------------------------------------------------------------------------- */
+let equipWorkCache = null;
+let equipWorkLoading = null;
+
+function fetchEquipWorks() {
+    if (equipWorkCache) return Promise.resolve(equipWorkCache);
+    if (equipWorkLoading) return equipWorkLoading;
+    equipWorkLoading = fetch('/api/trouble/works')
+        .then(res => res.json())
+        .then(json => {
+            if (json.status !== 'success') throw new Error(json.message || '작업 목록 불러오기 실패');
+            equipWorkCache = (json.data || []).map(w => {
+                w._search = [w.site, w.model, w.model_abbr, w.cust_equip_name, w.serial, w.type, w.detail,
+                    w.content, w.memo, w.symptom, w.cause, w.action, w.worker, w.date].join(' ').toLowerCase();
+                return w;
+            });
+            return equipWorkCache;
+        })
+        .finally(() => { equipWorkLoading = null; });
+    return equipWorkLoading;
+}
+
+function equipWorkLabel(w) {
+    const name = w.model_abbr || w.model || '';
+    const sub = w.cust_equip_name ? ` [${w.cust_equip_name}]` : (w.serial ? ` (${w.serial})` : '');
+    return (name + sub) || '-';
+}
+
+// [추가] 작업 불러오기 필터 (사업장 → 모델 → 장비 순으로 좁혀짐, 작업 구분은 따로)
+function equipWorkModel(w) {
+    return w.model_abbr || w.model || '';
+}
+
+function getEquipWorkFilter() {
+    const v = (id) => ((document.getElementById(id) || {}).value || '');
+    return { site: v('tw-filter-site'), model: v('tw-filter-model'), equip: v('tw-filter-equip'), type: v('tw-filter-type') };
+}
+
+function fillEquipWorkSelect(id, allLabel, items, keep) {
+    const sel = document.getElementById(id);
+    if (!sel) return;
+    sel.innerHTML = `<option value="">${allLabel}</option>`
+        + items.map(([v, label]) => `<option value="${escapeHtml(v)}">${escapeHtml(label)}</option>`).join('');
+    sel.value = items.some(([v]) => v === keep) ? keep : '';
+}
+
+// level: 'site' 이면 전체 다시, 'model' 이면 장비 목록만 다시 (선택값은 목록에 있으면 유지)
+function renderEquipWorkFilters(level) {
+    const all = equipWorkCache || [];
+    const keep = getEquipWorkFilter();
+    const uniq = (arr) => Array.from(new Set(arr.filter(Boolean))).sort((a, b) => a.localeCompare(b, 'ko'));
+    if (level === 'site') {
+        fillEquipWorkSelect('tw-filter-site', '전체 사업장', uniq(all.map(w => w.site)).map(s => [s, s]), keep.site);
+        fillEquipWorkSelect('tw-filter-type', '전체 작업 구분', uniq(all.map(w => w.type)).map(s => [s, s]), keep.type);
+        const site = getEquipWorkFilter().site;
+        const bySite = all.filter(w => !site || w.site === site);
+        fillEquipWorkSelect('tw-filter-model', '전체 모델', uniq(bySite.map(equipWorkModel)).map(s => [s, s]), keep.model);
+    }
+    const f = getEquipWorkFilter();
+    const equips = new Map();
+    all.filter(w => w.equip_id && (!f.site || w.site === f.site) && (!f.model || equipWorkModel(w) === f.model))
+        .forEach(w => {
+            if (!equips.has(w.equip_id)) equips.set(w.equip_id, f.site ? equipWorkLabel(w) : `${w.site || '-'} · ${equipWorkLabel(w)}`);
+        });
+    const items = Array.from(equips.entries()).sort((a, b) => a[1].localeCompare(b[1], 'ko'));
+    fillEquipWorkSelect('tw-filter-equip', '전체 장비', items, keep.equip);
+}
+
+function renderEquipWorkList() {
+    const listEl = document.getElementById('tw-list');
+    const countEl = document.getElementById('tw-count');
+    const searchEl = document.getElementById('tw-search');
+    if (!listEl) return;
+    const all = equipWorkCache || [];
+    const words = String((searchEl && searchEl.value) || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const f = getEquipWorkFilter();
+    const filtered = all.filter(w => (!f.site || w.site === f.site)
+        && (!f.model || equipWorkModel(w) === f.model)
+        && (!f.equip || w.equip_id === f.equip)
+        && (!f.type || w.type === f.type)
+        && (!words.length || words.every(k => w._search.includes(k))));
+    const shown = filtered.slice(0, 200);
+    if (countEl) {
+        countEl.textContent = filtered.length > shown.length
+            ? `${filtered.length}건 중 최근 ${shown.length}건 표시 (검색어로 좁혀 주세요)`
+            : `${filtered.length}건`;
+    }
+    if (!shown.length) {
+        listEl.innerHTML = '<div class="tw-empty">조건에 맞는 완료 작업이 없습니다.</div>';
+        return;
+    }
+    listEl.innerHTML = shown.map((w, idx) => {
+        const kind = [w.type, w.detail].filter(Boolean).join(' · ') || '-';
+        const text = [w.content, w.symptom].map(v => String(v || '').trim()).filter(Boolean).join(' / ') || String(w.memo || '').split('\n')[0] || '-';
+        return `<div class="tw-item" data-idx="${all.indexOf(w)}">
+            <div class="tw-line1">
+                <span class="tw-date">${escapeHtml(w.date || '-')}</span>
+                <span class="tw-site">${escapeHtml(w.site || '-')}</span>
+                <span class="tw-equip">${escapeHtml(equipWorkLabel(w))}</span>
+                <span class="tw-worker">${escapeHtml(w.worker || '')}</span>
+            </div>
+            <div class="tw-line2"><span class="tw-kind">${escapeHtml(kind)}</span> <span class="tw-text">${escapeHtml(text)}</span></div>
+        </div>`;
+    }).join('');
+}
+
+function openEquipWorkPicker() {
+    const picker = document.getElementById('trouble-work-picker');
+    const listEl = document.getElementById('tw-list');
+    const searchEl = document.getElementById('tw-search');
+    if (!picker) return;
+    picker.style.display = 'flex';
+    if (searchEl) searchEl.value = '';
+    ['tw-filter-site', 'tw-filter-model', 'tw-filter-equip', 'tw-filter-type'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.value = '';
+    });
+    if (!equipWorkCache && listEl) listEl.innerHTML = '<div class="tw-empty">작업 목록을 불러오는 중입니다...</div>';
+    fetchEquipWorks()
+        .then(() => {
+            renderEquipWorkFilters('site');
+            renderEquipWorkList();
+            if (searchEl) searchEl.focus();
+        })
+        .catch(err => {
+            console.error(err);
+            if (listEl) listEl.innerHTML = '<div class="tw-empty">작업 목록을 불러오지 못했습니다.</div>';
+        });
+}
+
+function closeEquipWorkPicker() {
+    const picker = document.getElementById('trouble-work-picker');
+    if (picker) picker.style.display = 'none';
+}
+
+function applyEquipWork(w) {
+    const byId = (id) => document.getElementById(id);
+    const fields = {
+        situation: byId('trouble-modal-situation'),
+        symptom: byId('trouble-modal-symptom'),
+        cause: byId('trouble-modal-cause'),
+        action: byId('trouble-modal-action-taken'),
+        inspection: etcSheetField('inspection')
+    };
+    const hasText = Object.values(fields).some(el => el && el.value.trim());
+    if (hasText && !confirm('이미 입력된 이슈 내용·증상·원인·조치내용을 불러온 작업 내용으로 바꿉니다.\n계속하시겠습니까?')) return false;
+
+    // 1) 장비 정보: 등록 장비면 목록 선택 상태로 자동 입력
+    const eq = (etcEquipListCache || []).find(e => e.id === w.equip_id);
+    if (eq) {
+        applyEtcEquip(eq);
+        const siteSel = document.getElementById('ts-pick-site');
+        const equipSel = document.getElementById('ts-pick-equip');
+        setEtcPickMode('site', true);
+        setEtcPickMode('equip', true);
+        if (siteSel) siteSel.value = (eq.site_name || '').trim();
+        renderEtcEquipOptions(etcEquipListCache || [], (eq.site_name || '').trim());
+        if (equipSel) equipSel.value = eq.id;
+    } else {
+        const set = (key, v) => { const el = etcSheetField(key); if (el && v) el.value = v; };
+        set('customer', w.site);
+        set('equip_name', w.cust_equip_name || equipWorkLabel(w));
+        set('model', w.model);
+        set('equip_serial', w.serial);
+    }
+
+    // 2) 날짜 · 점검자
+    const occur = byId('trouble-modal-occur-date');
+    if (occur && w.date) occur.value = String(w.date).substring(0, 10);
+    const inspector = etcSheetField('inspector');
+    if (inspector && w.worker) inspector.value = w.worker;
+
+    // 3) 내용: 세부 구분 → 이슈 내용, 증상·원인·조치사항 → 각 칸 (따로 없으면 메모를 점검내역에)
+    // [수정] 이슈 내용: 비정기는 세부 구분 1·2, 그 외 작업 구분은 세부 구분 (없으면 작업 내용)
+    const clean = (v) => { const x = String(v || '').trim(); return x && x !== '-' ? x : ''; };
+    const isIrregular = String(w.type || '').trim() === '비정기';
+    const details = (isIrregular ? [w.detail_type, w.detail_type2] : [w.detail_type, w.detail_type2, w.detail_type3]).map(clean).filter(Boolean);
+    const situation = details.join(' / ') || clean(w.detail) || clean(w.content);
+    if (fields.situation) fields.situation.value = situation;
+    if (fields.symptom) fields.symptom.value = w.symptom || '';
+    if (fields.cause) fields.cause.value = w.cause || '';
+    if (fields.action) fields.action.value = w.action || '';
+    if (fields.inspection && !(w.symptom || w.cause || w.action) && w.memo) fields.inspection.value = w.memo;
+
+    troubleSearchableSelects.forEach(x => x.refresh());
+    setTimeout(adjustAllTextareaHeights, 0);
+    return true;
+}
+
+function setupEquipWorkLoader() {
+    const btn = document.getElementById('btn-load-equip-work');
+    const picker = document.getElementById('trouble-work-picker');
+    if (!btn || !picker || btn.dataset.bound) return;
+    btn.dataset.bound = '1';
+
+    btn.addEventListener('click', () => {
+        // 장비 목록도 함께 준비 (등록 장비면 목록 선택 상태로 입력)
+        loadEtcEquipList().then(list => { if (list.length) renderEtcSiteOptions(list); });
+        openEquipWorkPicker();
+    });
+    document.getElementById('btn-close-work-picker').addEventListener('click', closeEquipWorkPicker);
+    picker.addEventListener('click', (e) => { if (e.target === picker) closeEquipWorkPicker(); });
+
+    [['tw-filter-site', 'site'], ['tw-filter-model', 'model'], ['tw-filter-equip', ''], ['tw-filter-type', '']].forEach(([id, level]) => {
+        const sel = document.getElementById(id);
+        if (!sel) return;
+        sel.addEventListener('change', () => {
+            if (level) renderEquipWorkFilters(level); // 사업장·모델이 바뀌면 아래 단계 목록 다시
+            renderEquipWorkList();
+        });
+    });
+
+    const searchEl = document.getElementById('tw-search');
+    let timer = null;
+    searchEl.addEventListener('input', () => {
+        clearTimeout(timer);
+        timer = setTimeout(renderEquipWorkList, 150);
+    });
+    searchEl.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') { e.stopPropagation(); closeEquipWorkPicker(); }
+    });
+
+    document.getElementById('tw-list').addEventListener('click', (e) => {
+        const item = e.target.closest('.tw-item');
+        if (!item) return;
+        const w = (equipWorkCache || [])[Number(item.dataset.idx)];
+        if (!w) return;
+        loadEtcEquipList().then(() => {
+            if (applyEquipWork(w)) {
+                const ref = etcSheetField('work_ref');
+                if (ref) ref.value = String(w.id);
+                closeEquipWorkPicker();
+            }
+        });
+    });
+}
+
+/* --------------------------------------------------------------------------
+   [추가] Trouble 이력 관리 건수 요약 (Tracking 메뉴 방식)
+   - 전체 / 조치완료 / 조치중, 누르면 그 상태만 보기 (다시 누르면 해제)
+   -------------------------------------------------------------------------- */
+function troubleEtcStatus(t) {
+    if (t.status === '작성중') return '작성중'; // [추가] 등록 전
+    return (t.status === '조치완료' || t.status === '기록완료') ? '조치완료' : '조치중';
+}
+
+// [추가] 건수 카드 조건: 조치완료 / 조치중 / 공유
+function troubleSummaryMatch(t, key) {
+    return key === 'shared' ? !!t.is_shared : troubleEtcStatus(t) === key;
+}
+
+function renderTroubleSummary(rows) {
+    const el = document.getElementById('trouble-summary');
+    if (!el) return;
+    const cards = [
+        { key: '', label: '전체 건수', color: '#c9d1d9' },
+        { key: '조치완료', label: '조치완료', color: 'var(--c-green, #3fb950)' },
+        { key: '조치중', label: '조치중', color: 'var(--c-orange, #f0883e)' },
+        { key: 'shared', label: '공유', color: 'var(--c-blue, #58a6ff)' } // [추가] Home 이슈 공유 중
+    ];
+    el.innerHTML = cards.map(c => {
+        const count = c.key ? rows.filter(t => troubleSummaryMatch(t, c.key)).length : rows.length;
+        const active = troubleStatusFilter === c.key ? ' active' : '';
+        return `<button type="button" class="trouble-summary-card${active}" data-key="${c.key}" style="--lv-color: ${c.color};">
+            <span class="trouble-summary-label">${c.label}</span><span class="trouble-summary-count">${count}</span>
+        </button>`;
+    }).join('');
+    el.querySelectorAll('.trouble-summary-card').forEach(btn => {
+        btn.addEventListener('click', () => {
+            troubleStatusFilter = (troubleStatusFilter === btn.dataset.key) ? '' : btn.dataset.key;
+            applyTroubleFilter();
+        });
+    });
+}
+
+/* --------------------------------------------------------------------------
+   [추가] Trouble 이력 관리 사업장 · 모델 · 장비 필터
+   - 등록된 장비(ADMIN 장비 정보)의 사업장 / 모델 / 장비만 목록에 표시
+   - 직접 입력한 사업장·모델·설비는 따로 표시하지 않고 [직접입력] 항목으로 모아 보기
+   - 사업장 → 모델 → 장비 순으로 좁혀지고, 드롭다운 안에서 검색 가능
+   -------------------------------------------------------------------------- */
+const REPORT_MANUAL = '__manual__';
+let reportSiteAutoDone = false; // [추가] 계정 사업장 자동 필터는 화면을 열 때 한 번만
+
+// [추가] 사업장 → 사업장 구분 (ADMIN 사업장 정보의 구분, 없으면 기타사업장)
+function reportSiteGroupOf(siteName) {
+    if (typeof window.getSiteGroupName === 'function') return window.getSiteGroupName(siteName);
+    try {
+        const meta = JSON.parse(localStorage.getItem(`site_meta_${siteName}`));
+        if (meta && meta.group) return meta.group;
+    } catch (e) { }
+    return '기타사업장';
+}
+
+// [추가] 로그인 계정의 사업장 구분 (소속 부서 기준 → 계정 사업장)
+function getReportAccountSiteGroup() {
+    const deptSite = typeof window.getSiteByDepartment === 'function' ? window.getSiteByDepartment(sessionStorage.getItem('userDepartment')) : '';
+    if (deptSite) return deptSite;
+    const raw = (sessionStorage.getItem('user_site') || sessionStorage.getItem('userSite') || (window.currentUser && window.currentUser.site) || '').trim();
+    if (!raw || ['전체', '구분없음', 'None', 'null'].includes(raw)) return '';
+    // 계정에 사업장 구분이 바로 들어 있으면 그대로, 사업장명이면 구분으로 바꿈
+    try {
+        if (localStorage.getItem(`site_meta_${raw}`)) return reportSiteGroupOf(raw);
+    } catch (e) { }
+    return raw;
+}
+
+function reportSiteOf(sh) {
+    return String(sh.customer || '').trim();
+}
+
+function reportModelOf(sh) {
+    return String(sh.model || '').trim();
+}
+
+function reportRegistry() {
+    const list = etcEquipListCache || [];
+    const sites = new Set(list.map(e => String(e.site_name || '').trim()).filter(Boolean));
+    const models = new Map(); // 모델명·약어 → 표시용 모델명
+    list.forEach(e => {
+        const name = String(e.name || e.model_name || '').trim();
+        if (!name) return;
+        models.set(name, name);
+        const abbr = String(e.model_abbr || '').trim();
+        if (abbr) models.set(abbr, name);
+    });
+    const ids = new Set(list.map(e => e.id));
+    return { sites, models, ids, ready: list.length > 0 };
+}
+
+// 칸 값의 분류: '' (비어 있음) / REPORT_MANUAL (직접입력) / 등록된 값
+function reportValueOf(kind, sh, reg) {
+    if (kind === 'site') {
+        // [수정] 사업장 필터는 사업장 구분(SEC, SKH 이천 등)으로
+        const v = reportSiteOf(sh);
+        if (!v) return '';
+        return (!reg.ready || reg.sites.has(v)) ? reportSiteGroupOf(v) : REPORT_MANUAL;
+    }
+    if (kind === 'model') {
+        const v = reportModelOf(sh);
+        if (!v) return '';
+        if (!reg.ready) return v;
+        return reg.models.has(v) ? reg.models.get(v) : REPORT_MANUAL;
+    }
+    // 장비: 목록에서 고른 등록 장비만 장비별로, 나머지(직접 입력한 설비명)는 직접입력
+    const ref = String(sh.equip_ref || '').trim();
+    if (ref && (!reg.ready || reg.ids.has(ref))) return 'ref:' + ref;
+    return String(sh.equip_name || '').trim() ? REPORT_MANUAL : '';
+}
+
+function reportFilterMatch(kind, sh, value) {
+    if (!value) return true;
+    return reportValueOf(kind, sh, reportRegistry()) === value;
+}
+
+function getReportFilter() {
+    const v = (id) => ((document.getElementById(id) || {}).value || '');
+    return { site: v('trouble-rpt-site'), model: v('trouble-rpt-model'), equip: v('trouble-rpt-equip') };
+}
+
+function fillReportSelect(id, allLabel, items, keep, hasManual) {
+    const sel = document.getElementById(id);
+    if (!sel) return;
+    const all = hasManual ? items.concat([{ value: REPORT_MANUAL, label: '직접입력', search: '직접입력 수기' }]) : items;
+    sel.innerHTML = `<option value="">${allLabel}</option>` + all.map(it =>
+        `<option value="${escapeHtml(it.value)}"${it.search ? ` data-search="${escapeHtml(it.search)}"` : ''}>${escapeHtml(it.label)}</option>`).join('');
+    sel.value = all.some(it => it.value === keep) ? keep : '';
+}
+
+// level: 'site' = 전체 다시, 'model' = 모델·장비 다시, 'equip' = 장비만 다시
+function renderReportFilters(level) {
+    const keep = getReportFilter();
+    const reg = reportRegistry();
+    const sheets = allEtcIssues.map(t => parseSheetData(t.sheet_data));
+    const sortKo = (a, b) => a.localeCompare(b, 'ko');
+    const collect = (kind, rows) => {
+        const vals = rows.map(sh => reportValueOf(kind, sh, reg));
+        return {
+            values: Array.from(new Set(vals.filter(v => v && v !== REPORT_MANUAL))).sort(sortKo),
+            hasManual: vals.includes(REPORT_MANUAL)
+        };
+    };
+
+    if (level === 'site') {
+        const c = collect('site', sheets);
+        // [추가] 처음 한 번: 계정 소속 사업장 구분으로 자동 필터 (해당 Trouble이 없어도 선택해 둠)
+        const autoGroup = (!reportSiteAutoDone && reg.ready) ? getReportAccountSiteGroup() : '';
+        if (autoGroup && !c.values.includes(autoGroup)) c.values.push(autoGroup);
+        c.values.sort(sortKo);
+        if (!reportSiteAutoDone && reg.ready) {
+            reportSiteAutoDone = true;
+            if (autoGroup) keep.site = autoGroup;
+        }
+        fillReportSelect('trouble-rpt-site', '전체 사업장', c.values.map(v => ({ value: v, label: v })), keep.site, c.hasManual);
+    }
+    const f1 = getReportFilter();
+    const bySite = sheets.filter(sh => !f1.site || reportValueOf('site', sh, reg) === f1.site);
+    if (level === 'site' || level === 'model') {
+        const c = collect('model', bySite);
+        // [수정] 모델은 [직접입력] 항목 없이 등록된 모델만
+        fillReportSelect('trouble-rpt-model', '전체 모델', c.values.map(v => ({ value: v, label: v })), keep.model, false);
+    }
+    const f2 = getReportFilter();
+    const byModel = bySite.filter(sh => !f2.model || reportValueOf('model', sh, reg) === f2.model);
+    const equips = new Map();
+    let equipManual = false;
+    byModel.forEach(sh => {
+        const key = reportValueOf('equip', sh, reg);
+        if (key === REPORT_MANUAL) { equipManual = true; return; }
+        if (!key || equips.has(key)) return;
+        const eq = (etcEquipListCache || []).find(e => 'ref:' + e.id === key);
+        const name = (eq && (eq.cust_equip_name || etcEquipLabel(eq))) || String(sh.equip_name || '').trim() || '-';
+        const site = (eq && eq.site_name) || reportSiteOf(sh);
+        equips.set(key, {
+            value: key,
+            label: `${site || '-'} · ${name}`, // [수정] 사업장 구분 안에 여러 사업장이 있으므로 사업장명 표시
+            search: [site, reportModelOf(sh), eq && eq.model_abbr, name, sh.equip_serial, sh.detector_serial].filter(Boolean).join(' ')
+        });
+    });
+    const items = Array.from(equips.values()).sort((a, b) => sortKo(a.label, b.label));
+    fillReportSelect('trouble-rpt-equip', '전체 장비', items, keep.equip, equipManual);
+    troubleSearchableSelects.forEach(x => x.refresh());
+}
+
+function initReportFilters() {
+    const ids = [['trouble-rpt-site', '사업장 검색...', 'model'], ['trouble-rpt-model', '모델 검색...', 'equip'],
+        ['trouble-rpt-equip', '설비명, 모델, Serial 검색...', '']];
+    ids.forEach(([id, ph, nextLevel]) => {
+        const sel = document.getElementById(id);
+        if (!sel) return;
+        makeSearchableSelect(sel, ph);
+        sel.addEventListener('change', () => {
+            if (nextLevel) renderReportFilters(nextLevel); // 사업장·모델이 바뀌면 아래 단계 목록 다시
+            applyTroubleFilter();
+        });
+    });
+    // 등록 장비 목록을 받아 '등록된 값 / 직접입력'을 구분한 뒤 다시 그림
+    loadEtcEquipList().then(() => {
+        renderReportFilters('site');
+        if (allEtcIssues.length) applyTroubleFilter();
+    });
+}
+
+/* --------------------------------------------------------------------------
+   [추가] Trouble 시트 삭제 (최종 관리자 전용)
+   - 목록에 있는 Trouble(상세 정보)에서만 버튼 표시, 서버에서도 최종 관리자인지 다시 확인
+   -------------------------------------------------------------------------- */
+function isTroubleSuperAdmin() {
+    const role = sessionStorage.getItem('userRole') || (window.currentUser && window.currentUser.role);
+    return role === 'superadmin';
+}
+
+function updateTroubleDeleteButton() {
+    const btn = document.getElementById('btn-delete-trouble');
+    const modal = document.getElementById('trouble-detail-modal');
+    if (!btn || !modal) return;
+    const show = isTroubleSuperAdmin() && modal.dataset.mode === 'edit' && modal.dataset.source === 'etc' && !!modal.dataset.troubleId;
+    btn.style.display = show ? '' : 'none';
+}
+
+function setupTroubleDeleteEvent() {
+    const btn = document.getElementById('btn-delete-trouble');
+    if (!btn || btn.dataset.bound) return;
+    btn.dataset.bound = '1';
+    btn.addEventListener('click', () => {
+        const modal = document.getElementById('trouble-detail-modal');
+        const id = modal ? modal.dataset.troubleId : '';
+        if (!id || !isTroubleSuperAdmin()) return;
+        const t = findTroubleItem(id, 'etc');
+        const sh = parseSheetData(t && t.sheet_data);
+        const name = [sh.customer, sh.equip_name].filter(Boolean).join(' / ');
+        const issue = String((t && t.situation) || '').split('\n')[0].trim();
+        let msg = '이 Trouble 시트를 삭제합니다.\n';
+        if (name) msg += `\n${name}`;
+        if (issue) msg += `\n${issue}`;
+        if (t && t.is_shared) msg += '\n\n※ Home 이슈 공유 중인 Trouble입니다. 공유도 함께 사라집니다.';
+        msg += '\n\n삭제하면 되돌릴 수 없습니다. 계속하시겠습니까?';
+        if (!confirm(msg)) return;
+        btn.disabled = true;
+        fetch('/api/trouble/etc', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCookie('csrf_token') },
+            body: JSON.stringify({ action: 'DELETE', payload: { id: id } })
+        })
+            .then(res => res.json())
+            .then(data => {
+                if (data.status !== 'success') {
+                    alert('삭제 실패: ' + (data.message || ''));
+                    return;
+                }
+                alert('삭제되었습니다.');
+                closeTroubleModal();
+                if (isTroubleListPage()) fetchEtcIssues();
+                if (typeof window.loadHomeTroubleShares === 'function') window.loadHomeTroubleShares(); // Home 공유 카드 갱신
+            })
+            .catch(err => {
+                console.error(err);
+                alert('삭제 중 오류가 발생했습니다.');
+            })
+            .finally(() => { btn.disabled = false; });
+    });
+}
+
+/* --------------------------------------------------------------------------
+   [추가] Trouble 등록
+   - 작성 중: [저장](임시 저장) + [등록]
+   - 등록 후: [등록] 숨김, [저장] → [수정] (관리자 이상만 누를 수 있음, 서버에서도 확인)
+   -------------------------------------------------------------------------- */
+function isTroubleAdmin() {
+    const role = sessionStorage.getItem('userRole') || (window.currentUser && window.currentUser.role);
+    return role === 'admin' || role === 'superadmin';
+}
+
+// [추가] [수정]·[완료]: 등록 장비면 해당 사업장 관리자만, 직접입력이면 관리자 이상 (서버에서도 확인)
+// - 가능하면 '', 아니면 안내 문구
+function troubleManageDeniedReason(t, what) {
+    if (typeof window.getSiteManageDeniedReason === 'function') {
+        return window.getSiteManageDeniedReason((t && t.site_group) || '', what);
+    }
+    return isTroubleAdmin() ? '' : `${what}은(는) 관리자 이상만 할 수 있습니다.`;
+}
+
+function getCurrentTroubleItem() {
+    const modal = document.getElementById('trouble-detail-modal');
+    if (!modal || modal.dataset.mode !== 'edit' || !modal.dataset.troubleId) return null;
+    return findTroubleItem(modal.dataset.troubleId, modal.dataset.source || 'etc');
+}
+
+function isCurrentTroubleRegistered() {
+    const t = getCurrentTroubleItem();
+    return !!(t && t.registered_at);
+}
+
+function updateTroubleRegisterButtons() {
+    const modal = document.getElementById('trouble-detail-modal');
+    const btnSave = document.getElementById('btn-save-trouble');
+    const btnReg = document.getElementById('btn-register-trouble');
+    if (!modal || !btnSave) return;
+    const isEtc = modal.dataset.source === 'etc';
+    const t = getCurrentTroubleItem();
+    const registered = !!(t && t.registered_at);
+    if (btnReg) btnReg.style.display = (isEtc && !registered) ? '' : 'none';
+    // [추가] 완료 버튼: 등록 후 표시, 관리자 이상만 누를 수 있음
+    //  - 조치중: [완료] / 조치완료: [완료 취소] (누르면 조치중으로 되돌림)
+    const btnDone = document.getElementById('btn-complete-trouble');
+    const done = !!(t && (t.status === '조치완료' || t.status === '기록완료'));
+    if (btnDone) {
+        btnDone.style.display = (isEtc && registered) ? '' : 'none';
+        btnDone.textContent = done ? '완료 취소' : '완료';
+        btnDone.dataset.undo = done ? '1' : '';
+        btnDone.classList.toggle('ts-btn-undo', done);
+        const doneDenied = troubleManageDeniedReason(t, '조치 완료·완료 취소');
+        btnDone.disabled = !!doneDenied;
+        btnDone.classList.toggle('ts-btn-locked', !!doneDenied);
+        btnDone.title = doneDenied || (done ? '완료 취소 (조치중으로 되돌림)' : '조치 완료 처리');
+    }
+    // [추가] 상태 표시 (작성중 / 조치중 / 조치완료)
+    const badge = document.getElementById('trouble-modal-state');
+    if (badge) {
+        const state = !registered ? '작성중' : (done ? '조치완료' : '조치중');
+        badge.textContent = state;
+        badge.dataset.state = state;
+    }
+    // [추가] 등록된 Trouble은 공유 시트 수정 불가 (수정 중일 때만 풀림)
+    const editing = !done && !!(troubleEditSession && t && String(troubleEditSession.id) === String(t.id));
+    setTroubleSheetLocked(isEtc && registered && !editing);
+    // [추가] 수정 중(30분)에는 [완료] 숨김 → [수정완료] 후 다시 표시
+    if (btnDone && editing) btnDone.style.display = 'none';
+    // [수정] 3단계(조치완료): [완료 취소]만 표시 (수정 버튼 숨김)
+    btnSave.style.display = (isEtc && registered && done) ? 'none' : '';
+    // [수정] 수정 중: [저장] + [수정완료 (남은 시간)]
+    const btnEditDone = document.getElementById('btn-edit-done-trouble');
+    if (btnEditDone) {
+        btnEditDone.style.display = (registered && editing) ? '' : 'none';
+        btnEditDone.disabled = false;
+        if (registered && editing) btnEditDone.textContent = `수정완료 (${formatTroubleEditRemain()})`;
+        btnEditDone.title = '수정한 내용을 저장하고 수정을 마칩니다. (30분이 지나면 자동 저장 후 종료)';
+    }
+    if (registered && editing) {
+        btnSave.textContent = '저장';
+        btnSave.disabled = false;
+        btnSave.classList.remove('ts-btn-locked');
+        btnSave.title = '저장 (수정은 계속, 끝내려면 [수정완료])';
+    } else if (registered) {
+        const editDenied = troubleManageDeniedReason(t, '[수정]');
+        btnSave.textContent = '수정';
+        btnSave.disabled = !!editDenied;
+        btnSave.classList.toggle('ts-btn-locked', !!editDenied);
+        btnSave.title = `등록: ${t.registered_at}${t.registered_by ? ` (${t.registered_by})` : ''}`
+            + (editDenied ? `\n${editDenied}` : '');
+    } else {
+        btnSave.textContent = '저장';
+        btnSave.disabled = false;
+        btnSave.classList.remove('ts-btn-locked');
+        btnSave.title = isEtc ? '임시 저장 (등록 전까지 누구나 수정 가능)' : '';
+    }
+}
+
+function setupTroubleRegisterEvent() {
+    const btn = document.getElementById('btn-register-trouble');
+    if (!btn || btn.dataset.bound) return;
+    btn.dataset.bound = '1';
+    btn.addEventListener('click', () => {
+        if (!checkTroubleImagesReady()) return;
+        if (isCurrentTroubleRegistered()) return;
+        if (!checkTroubleRequired()) return; // [추가] 필수 항목
+        const name = sessionStorage.getItem('userName') || sessionStorage.getItem('userId') || '로그인 사용자';
+        if (!confirm(`작성한 내용으로 Trouble을 등록합니다.\n등록한 사람(${name})과 시각이 기록되고, 등록 후에는 관리자 이상만 수정할 수 있습니다.\n\n등록하시겠습니까?`)) return;
+        btn.disabled = true;
+        saveTroubleDetail({ keepOpen: true, register: true })
+            .then(ok => {
+                if (!ok) return;
+                updateTroubleRegisterButtons();
+                if (typeof window.loadHomeTroubleShares === 'function') window.loadHomeTroubleShares();
+                alert('등록되었습니다.');
+            })
+            .finally(() => { btn.disabled = false; });
+    });
+}
+
+/* --------------------------------------------------------------------------
+   [추가] 조치 완료 (등록된 Trouble, 관리자 이상)
+   -------------------------------------------------------------------------- */
+function setupTroubleCompleteEvent() {
+    const btn = document.getElementById('btn-complete-trouble');
+    if (!btn || btn.dataset.bound) return;
+    btn.dataset.bound = '1';
+    btn.addEventListener('click', () => {
+        const modal = document.getElementById('trouble-detail-modal');
+        const id = modal ? modal.dataset.troubleId : '';
+        if (!id || !isCurrentTroubleRegistered()) return;
+        const denied = troubleManageDeniedReason(getCurrentTroubleItem(), '조치 완료·완료 취소');
+        if (denied) {
+            alert(denied);
+            return;
+        }
+        const undo = btn.dataset.undo === '1'; // [추가] 완료 취소
+        const ask = undo
+            ? '조치 완료를 취소하고 조치중으로 되돌리시겠습니까?'
+            : '이 Trouble을 조치 완료로 처리하시겠습니까?';
+        if (!confirm(ask + '\n\n※ 화면에서 고친 내용은 저장되지 않습니다. 고친 내용이 있으면 먼저 [수정]을 눌러 주세요.')) return;
+        btn.disabled = true;
+        fetch('/api/trouble/etc', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCookie('csrf_token') },
+            body: JSON.stringify({ action: undo ? 'UNCOMPLETE' : 'COMPLETE', payload: { id: id } })
+        })
+            .then(res => res.json())
+            .then(data => {
+                if (data.status !== 'success') {
+                    alert((undo ? '완료 취소 실패: ' : '완료 처리 실패: ') + (data.message || ''));
+                    return;
+                }
+                if (!undo && troubleEditSession && String(troubleEditSession.id) === String(id)) {
+                    stopTroubleEditSession(); // [추가] 완료하면 수정 시간 종료 (서버에서도 종료)
+                }
+                return fetchEtcIssues().then(() => {
+                    const t = findTroubleItem(id, 'etc');
+                    if (t) setTroubleUpdatedInfo(t.updated_at, t.updated_by);
+                    updateTroubleRegisterButtons();
+                    if (typeof window.loadHomeTroubleShares === 'function') window.loadHomeTroubleShares();
+                    alert(undo ? '완료를 취소했습니다. (조치중)' : '조치 완료 처리되었습니다.');
+                });
+            })
+            .catch(err => {
+                console.error(err);
+                alert('완료 처리 중 오류가 발생했습니다.');
+            })
+            .finally(() => { btn.disabled = !!troubleManageDeniedReason(getCurrentTroubleItem(), '조치 완료·완료 취소'); });
+    });
+}
+
+/* --------------------------------------------------------------------------
+   [추가] 상태 표시 위치: 모바일은 창 제목 오른쪽, PC는 관리 줄 왼쪽
+   -------------------------------------------------------------------------- */
+const troubleStateMobileQuery = window.matchMedia('(max-width: 950px)');
+
+function placeTroubleStateBadge() {
+    const badge = document.getElementById('trouble-modal-state');
+    const title = document.getElementById('trouble-modal-title');
+    if (!badge || !title) return;
+    if (!badge.dataset.homeReady) {
+        // PC 자리 기억 (관리 줄의 첫 그룹 맨 앞)
+        badge.dataset.homeReady = '1';
+        badge._home = badge.parentNode;
+        badge._homeNext = badge.nextSibling;
+    }
+    if (troubleStateMobileQuery.matches) {
+        if (badge.previousSibling !== title) title.insertAdjacentElement('afterend', badge);
+        badge.classList.add('ts-state-in-header');
+    } else {
+        if (badge.parentNode !== badge._home) badge._home.insertBefore(badge, badge._homeNext);
+        badge.classList.remove('ts-state-in-header');
+    }
+}
+
+if (troubleStateMobileQuery.addEventListener) {
+    troubleStateMobileQuery.addEventListener('change', placeTroubleStateBadge);
+}
+
+/* --------------------------------------------------------------------------
+   [추가] 필수 항목: 사업장 · 설비명
+   - 비어 있으면 저장·등록하지 않고 해당 칸을 빨간 테두리로 표시
+   -------------------------------------------------------------------------- */
+const TROUBLE_REQUIRED = [['customer', '사업장'], ['equip_name', '설비명']];
+
+function clearTroubleRequiredMarks() {
+    document.querySelectorAll('#trouble-sheet .ts-required-missing').forEach(el => el.classList.remove('ts-required-missing'));
+}
+
+function checkTroubleRequired() {
+    clearTroubleRequiredMarks();
+    const missing = [];
+    let first = null;
+    TROUBLE_REQUIRED.forEach(([key, label]) => {
+        const el = document.querySelector(`#trouble-sheet [data-sheet="${key}"]`);
+        if (!el || String(el.value || '').trim()) return;
+        missing.push(label);
+        const td = el.closest('td');
+        if (td) td.classList.add('ts-required-missing');
+        if (!first) first = td || el;
+    });
+    if (!missing.length) return true;
+    alert(`${missing.join(', ')}은(는) 필수 항목입니다.\n목록에서 선택하거나 [직접입력]으로 입력해 주세요.`);
+    if (first) first.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    return false;
+}
+
+// 값이 들어오면 빨간 표시 해제 (직접 입력 / 목록 선택 모두)
+document.addEventListener('input', (e) => {
+    const td = e.target && e.target.closest && e.target.closest('#trouble-sheet td.ts-required-missing');
+    if (td) td.classList.remove('ts-required-missing');
+});
+document.addEventListener('change', (e) => {
+    const td = e.target && e.target.closest && e.target.closest('#trouble-sheet td.ts-required-missing');
+    if (td) td.classList.remove('ts-required-missing');
+});
+
+/* --------------------------------------------------------------------------
+   [추가] 등록된 Trouble 공유 시트 잠금 / 30분 수정
+   - 등록 후에는 시트 내용을 고칠 수 없음 (입력 칸 읽기 전용, 추가·삭제·첨부 버튼 숨김)
+   - 관리자 이상이 [수정]을 누르면 30분 동안 수정 가능, 버튼은 [수정완료 (남은 시간)]
+   - [수정완료]: 저장 후 바로 수정 종료 / 30분이 지나면 자동 저장 후 종료
+   - 창을 닫거나 다른 Trouble을 열면 저장하지 않고 수정 종료
+   -------------------------------------------------------------------------- */
+const TROUBLE_EDIT_MINUTES = 30;
+let troubleEditSession = null; // { id, endAt, timer }
+
+function isTroubleSheetLocked() {
+    const modal = document.getElementById('trouble-detail-modal');
+    return !!(modal && modal.classList.contains('ts-locked'));
+}
+
+function setTroubleSheetLocked(locked) {
+    const modal = document.getElementById('trouble-detail-modal');
+    const sheet = document.getElementById('trouble-sheet');
+    if (!modal || !sheet) return;
+    if (locked === modal.classList.contains('ts-locked')) return;
+    modal.classList.toggle('ts-locked', locked);
+    sheet.querySelectorAll('input, textarea, select').forEach(el => {
+        if (el.type === 'hidden') return;
+        if (locked) {
+            el.dataset.lockPrevRo = el.readOnly ? '1' : '';
+            el.dataset.lockPrevDis = el.disabled ? '1' : '';
+            if (el.tagName === 'SELECT' || el.type === 'file') el.disabled = true;
+            else el.readOnly = true;
+        } else {
+            if ('lockPrevRo' in el.dataset) el.readOnly = el.dataset.lockPrevRo === '1';
+            if ('lockPrevDis' in el.dataset) el.disabled = el.dataset.lockPrevDis === '1';
+            delete el.dataset.lockPrevRo;
+            delete el.dataset.lockPrevDis;
+        }
+    });
+    // 첨부 파일 선택 칸은 시트 밖에 있을 수도 있어 따로 처리
+    const fileInput = document.getElementById('trouble-modal-image');
+    if (fileInput && !sheet.contains(fileInput)) fileInput.disabled = locked;
+}
+
+function formatTroubleEditRemain() {
+    if (!troubleEditSession) return '';
+    const sec = Math.max(0, Math.round((troubleEditSession.endAt - Date.now()) / 1000));
+    return `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
+}
+
+// [수정] 수정 가능 시간은 브라우저에 저장 → 창을 닫았다 열어도 남은 시간 유지
+// [수정] 수정 가능 시간은 서버에 저장 (edit_until_ms)
+//  - 관리자가 [수정]을 누르면 30분 동안 누구나(일반 계정 포함) 수정 가능
+//  - 창을 닫았다 열거나 다른 기기에서 열어도 남은 시간 그대로
+function troubleEditRequest(id, action) {
+    return fetch('/api/trouble/etc', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCookie('csrf_token') },
+        body: JSON.stringify({ action, payload: { id } })
+    }).then(res => res.json()).then(data => {
+        if (data.status !== 'success') throw new Error(data.message || '처리 실패');
+        return data;
+    });
+}
+
+// 화면 타이머만 멈춤 (수정 가능 시간은 서버 기준)
+function stopTroubleEditSession() {
+    if (troubleEditSession && troubleEditSession.timer) clearInterval(troubleEditSession.timer);
+    troubleEditSession = null;
+}
+
+function runTroubleEditTimer() {
+    if (!troubleEditSession) return;
+    if (troubleEditSession.timer) clearInterval(troubleEditSession.timer);
+    troubleEditSession.timer = setInterval(() => {
+        if (!troubleEditSession) return;
+        // 서버 종료 5초 전에 자동 저장 (시간이 지나면 서버가 저장을 거부하므로)
+        if (troubleEditSession.endAt - Date.now() <= 5000) {
+            if (troubleEditSession.expired) return;
+            troubleEditSession.expired = true;
+            finishTroubleEditSession(true); // 30분 지남: 자동 저장 후 종료
+            return;
+        }
+        const btnEditDone = document.getElementById('btn-edit-done-trouble');
+        if (btnEditDone) btnEditDone.textContent = `수정완료 (${formatTroubleEditRemain()})`;
+    }, 1000);
+}
+
+// 창을 열 때: 서버에 남은 수정 시간이 있으면 이어서 수정 (계정 권한 상관없음)
+function resumeTroubleEditSession() {
+    stopTroubleEditSession();
+    const t = getCurrentTroubleItem();
+    if (!t) return;
+    const endAt = Number(t.edit_until_ms || 0);
+    const done = t.status === '조치완료' || t.status === '기록완료';
+    if (!endAt || endAt <= Date.now() || !t.registered_at || done) return;
+    troubleEditSession = { id: t.id, endAt, timer: null, expired: false };
+    runTroubleEditTimer();
+}
+
+function startTroubleEditSession() {
+    const t = getCurrentTroubleItem();
+    if (!t) return;
+    const id = t.id;
+    troubleEditRequest(id, 'EDIT_START')
+        .then(() => fetchEtcIssues())
+        .then(() => {
+            const modal = document.getElementById('trouble-detail-modal');
+            if (!modal || String(modal.dataset.troubleId) !== String(id)) return;
+            resumeTroubleEditSession();
+            updateTroubleRegisterButtons();
+            alert(`지금부터 ${TROUBLE_EDIT_MINUTES}분 동안 수정할 수 있습니다. (그 동안은 일반 계정도 수정 가능)\n다 고친 뒤 [수정완료]를 누르면 저장되고 수정이 끝납니다.\n(${TROUBLE_EDIT_MINUTES}분이 지나면 자동으로 저장하고 수정을 마칩니다.)`);
+        })
+        .catch(err => alert('수정을 시작하지 못했습니다: ' + err.message));
+}
+
+// auto: 30분이 지나 자동으로 마치는 경우 (확인 창 없이 저장)
+function finishTroubleEditSession(auto) {
+    if (!troubleEditSession) return;
+    if (!checkTroubleImagesReady()) return;
+    if (!checkTroubleRequired()) {
+        if (auto) alert(`수정 시간(${TROUBLE_EDIT_MINUTES}분)이 끝나가지만 필수 항목이 비어 있어 저장하지 못했습니다.`);
+        return;
+    }
+    if (!auto) {
+        const name = sessionStorage.getItem('userName') || sessionStorage.getItem('userId') || '로그인 사용자';
+        if (!confirm(`수정한 내용을 저장하고 수정을 마칩니다.\n수정한 사람(${name})과 시각이 최종 수정 이력으로 남습니다.\n\n수정완료 하시겠습니까?`)) return;
+    }
+    const id = troubleEditSession.id;
+    const btnDone = document.getElementById('btn-edit-done-trouble');
+    if (btnDone) btnDone.disabled = true;
+    saveTroubleDetail({ keepOpen: true }).then(ok => {
+        if (!ok) {
+            if (btnDone) btnDone.disabled = false;
+            if (auto) alert(`수정 시간(${TROUBLE_EDIT_MINUTES}분)이 끝나 저장하려 했지만 저장하지 못했습니다.`);
+            return null;
+        }
+        return troubleEditRequest(id, 'EDIT_END').catch(e => console.error(e)).then(() => fetchEtcIssues()).then(() => {
+            stopTroubleEditSession();
+            updateTroubleRegisterButtons(); // 시트 다시 잠금, [수정완료] → [수정]
+            if (typeof window.loadHomeTroubleShares === 'function') window.loadHomeTroubleShares();
+            alert(auto
+                ? `수정 시간(${TROUBLE_EDIT_MINUTES}분)이 지나 지금까지 고친 내용을 저장하고 수정을 마쳤습니다.`
+                : '수정되었습니다.');
+        });
+    });
 }

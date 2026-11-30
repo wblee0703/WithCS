@@ -10,20 +10,51 @@
         <!-- 시트 밖 관리 영역 (출력 제외) -->
         <div class="ts-toolbar">
             <div class="ts-toolbar-group">
-                <label class="ts-toolbar-label">완료 여부</label>
-                <select id="trouble-modal-status" class="input-dark">
-                    <option value="조치중">조치중</option>
-                    <option value="조치완료">조치완료</option>
-                </select>
-                <label class="ts-toolbar-label">조치 일</label>
-                <input type="date" id="trouble-modal-action-date" class="input-dark" readonly>
+                <!-- [수정] 완료 여부 드롭다운 삭제: 상태는 [등록] → 조치중, [완료] → 조치완료 -->
+                <span id="trouble-modal-state" class="ts-state-badge" data-state="작성중">작성중</span>
+                <span class="ts-action-date-group">
+                    <label class="ts-toolbar-label">조치 일</label>
+                    <input type="date" id="trouble-modal-action-date" class="input-dark" readonly>
+                </span>
+                <!-- [추가] 기타 이슈: 운영관리에서 완료 처리된 작업 불러오기 -->
+                <button type="button" id="btn-load-equip-work" class="btn-gray-sm ts-etc-only" title="운영관리에서 완료 처리된 작업을 골라 시트에 불러오기">장비 작업 불러오기</button>
             </div>
             <div class="ts-toolbar-group">
                 <button type="button" id="btn-share-trouble" class="ts-share-btn" title="Home 운영관리 'Trouble 이슈 공유' 카드에 공유">📢 이슈 내부 공유</button>
                 <button type="button" id="btn-trouble-pdf" class="btn-gray-sm" title="지금 화면의 시트(첨부 자료 포함)를 PDF로 출력">PDF</button>
-                <button type="button" id="btn-trouble-copy-image" class="btn-gray-sm" title="지금 화면의 시트(첨부 자료 포함)를 이미지로 클립보드에 복사">이미지 복사</button>
+                <button type="button" id="btn-trouble-copy-image" class="btn-gray-sm" title="지금 화면의 시트(첨부 자료 포함)를 이미지로 클립보드에 복사">이미지</button>
                 <span id="trouble-modal-updated" class="ts-updated">최종 수정 : -</span>
+                <!-- [추가] 최종 관리자 전용: 시트 삭제 -->
+                <button type="button" id="btn-delete-trouble" class="btn-del-sm ts-delete-btn" style="display: none;" title="이 Trouble 시트 삭제 (최종 관리자)">삭제</button>
                 <button id="btn-save-trouble" class="btn-blue-sm">저장</button>
+                <!-- [추가] 등록된 Trouble 수정 중: [저장](계속 수정) + [수정완료](저장 후 수정 종료) -->
+                <button type="button" id="btn-edit-done-trouble" class="btn-green-sm" style="display: none;">수정완료</button>
+                <!-- [추가] 등록: 등록 후에는 [저장]이 [수정](관리자 이상)으로 바뀜 -->
+                <button type="button" id="btn-register-trouble" class="btn-green-sm" style="display: none;" title="작성한 Trouble 등록 (등록 후 수정은 관리자 이상)">등록</button>
+                <!-- [추가] 조치 완료 (등록 후, 관리자 이상) -->
+                <button type="button" id="btn-complete-trouble" class="btn-green-sm" style="display: none;" title="조치 완료 처리 (관리자 이상)">완료</button>
+            </div>
+        </div>
+
+        <!-- [추가] 장비 작업 불러오기 창 -->
+        <div id="trouble-work-picker" class="tw-overlay" style="display: none;">
+            <div class="tw-window">
+                <div class="tw-header">
+                    <h4>장비 작업 불러오기 <span class="tw-sub">(운영관리 완료 작업)</span></h4>
+                    <button type="button" id="btn-close-work-picker" class="btn-del-sm">✕</button>
+                </div>
+                <!-- [추가] 사업장 / 모델 / 장비 / 작업 구분 필터 -->
+                <div class="tw-filter-row">
+                    <select id="tw-filter-site" class="input-dark"><option value="">전체 사업장</option></select>
+                    <select id="tw-filter-model" class="input-dark"><option value="">전체 모델</option></select>
+                    <select id="tw-filter-equip" class="input-dark"><option value="">전체 장비</option></select>
+                    <select id="tw-filter-type" class="input-dark"><option value="">전체 작업 구분</option></select>
+                </div>
+                <div class="tw-search-row">
+                    <input type="text" id="tw-search" class="input-dark" placeholder="사업장, 장비명, Serial, 작업 구분, 내용, 작업자 검색..." autocomplete="off">
+                </div>
+                <div class="tw-count" id="tw-count"></div>
+                <div class="tw-list" id="tw-list"></div>
             </div>
         </div>
 
@@ -43,16 +74,26 @@
                 <table class="ts-table ts-info">
                     <colgroup><col class="ts-col-label"><col><col class="ts-col-label"><col></colgroup>
                     <tr>
-                        <th>사업장</th><td><input type="text" class="ts-input" data-sheet="customer"></td>
+                        <th>사업장</th><td><div class="ts-pick-cell" data-pick-cell="site">
+                            <div class="ts-pick ts-no-print"><select id="ts-pick-site"></select></div>
+                            <input type="text" class="ts-input" data-sheet="customer">
+                            <button type="button" class="ts-pick-toggle ts-no-print" data-pick-toggle="site">직접입력</button>
+                        </div></td>
                         <th>Site</th><td><input type="text" class="ts-input" data-sheet="site"></td>
                     </tr>
                     <tr>
                         <th>Line</th><td><input type="text" class="ts-input" data-sheet="line"></td>
-                        <th>이슈 발생일</th><td><input type="datetime-local" id="trouble-modal-occur-date" class="ts-input" lang="en-GB"></td>
+                        <th>이슈 발생일</th><td><input type="date" id="trouble-modal-occur-date" class="ts-input"></td>
                     </tr>
                     <tr>
                         <th>점검자</th><td><input type="text" class="ts-input" data-sheet="inspector"></td>
-                        <th>설비명</th><td><input type="text" class="ts-input" data-sheet="equip_name"></td>
+                        <th>설비명</th><td><div class="ts-pick-cell" data-pick-cell="equip">
+                            <div class="ts-pick ts-no-print"><select id="ts-pick-equip"></select></div>
+                            <input type="text" class="ts-input" data-sheet="equip_name">
+                            <input type="hidden" data-sheet="equip_ref">
+                            <input type="hidden" data-sheet="work_ref">
+                            <button type="button" class="ts-pick-toggle ts-no-print" data-pick-toggle="equip">직접입력</button>
+                        </div></td>
                     </tr>
                     <tr>
                         <th>모델명</th><td><input type="text" class="ts-input" data-sheet="model"></td>
@@ -138,11 +179,11 @@
             <div class="ts-sheet ts-page-attach ts-img-enabled" tabindex="0">
                 <div class="ts-title ts-title-attach">
                     <span class="ts-title-spaced">첨 부 자 료</span>
-                    <label for="trouble-modal-image" class="ts-title-btn ts-no-print" title="첨부 자료에 이미지 추가 (PNG/JPG, 500KB 이하)">📷 사진 첨부</label>
+                    <label for="trouble-modal-image" class="ts-title-btn ts-no-print" title="첨부 자료에 이미지 추가 (PNG/JPG, 1MB 이하)">📷 사진 첨부</label>
                     <input type="file" id="trouble-modal-image" accept=".jpg, .jpeg, .png, image/png, image/jpeg" multiple style="display: none;">
                 </div>
                 <textarea class="ts-input ts-area" rows="2" data-sheet="attach_note" data-img-key="attach"
-                    placeholder="첨부 자료 설명 입력 · 이 영역을 클릭한 뒤 캡처 이미지를 Ctrl+V로 붙여넣기 (PNG/JPG, 500KB 이하, 최대 10장)"></textarea>
+                    placeholder="첨부 자료 설명 입력 · 이 영역을 클릭한 뒤 캡처 이미지를 Ctrl+V로 붙여넣기 (PNG/JPG, 1MB 이하, 최대 10장)"></textarea>
                 <div class="ts-attach-empty ts-no-print">이 영역을 클릭하고 Ctrl+V로 이미지를 붙여넣거나 [📷 사진 첨부]로 추가하세요.</div>
             </div>
             </div>

@@ -7,7 +7,7 @@
         status: '',  // '', progress, tracked, done (작업 예정/지연은 표시하지 않음)
         site: '',
         type: '',
-        period: 90,  // 일 (0 = 전체) - 완료에만 적용
+        period: 30,  // 일 (0 = 전체) - 완료에만 적용 [수정] 처음에는 최근 1개월
         age: '',     // '', d2, d8, d31 - 진행중에만 적용
         keyword: ''
     };
@@ -15,7 +15,7 @@
     const AGE_MIN = { d2: 2, d8: 8, d31: 31 };
 
     // Tracking 완료: Tracking 진행 후 정상화 완료된 작업 (완료 상태 + 레포트 존재)
-    const TRACKED_STATUS = { key: 'tracked', label: 'Tracking 완료', color: '#a371f7' };
+    const TRACKED_STATUS = { key: 'tracked', label: '정상화완료', color: '#a371f7' }; // [수정] 명칭 'Tracking 완료' → '정상화완료'
 
     function statusInfo(key) {
         return key === 'tracked' ? TRACKED_STATUS : window.TRACKING_STATUS[key];
@@ -64,7 +64,7 @@
     function passesBaseFilters(w, disp) {
         if (state.site && w.site !== state.site) return false;
         if (state.type && (w.parentLog.type || '') !== state.type) return false;
-        if (state.period > 0 && w.status !== 'progress' && daysFromToday(w.filterDate) > state.period) return false;
+        if (state.period > 0 && w.status !== 'progress' && !w.isFlagged && daysFromToday(w.filterDate) > state.period) return false; // [수정] Tracking 진행중은 기간과 관계없이 표시
         if (state.age) {
             if (w.status !== 'progress' && w.status !== 'overdue') return false;
             if (w.days < AGE_MIN[state.age]) return false;
@@ -145,10 +145,66 @@
                 return { w, report, vs: (w.status === 'done' && report) ? 'tracked' : w.status, disp: equipDisplay(w.site, w.equipKey, models) };
             })
             .filter(({ w, disp }) => passesBaseFilters(w, disp));
+        // [추가] Tracking 진행중(체크된 작업)은 날짜와 관계없이 맨 위 (나머지 순서는 그대로)
+        const isTrackingOn = (r) => (r.w.isFlagged && (r.w.status === 'progress' || r.w.status === 'overdue')) ? 1 : 0;
+        baseRows.sort((a, b) => isTrackingOn(b) - isTrackingOn(a));
         lastBaseRows = baseRows;
         lastWorkCount = works.length;
         renderSummary(baseRows);
         renderRows();
+        if (typeof window.fitTrackingListHeight === 'function') window.fitTrackingListHeight(); // [추가] 모바일 목록 높이
+    }
+
+    // [추가] 모바일(768px 이하): 관리 열을 경과 다음에 표시
+    const trackingMobileQuery = window.matchMedia('(max-width: 768px)');
+
+    function placeTrackingActionsHeader() {
+        const table = document.getElementById('tracking-table');
+        if (!table) return;
+        const headRow = table.querySelector('thead tr');
+        const colgroup = table.querySelector('colgroup');
+        const mobile = trackingMobileQuery.matches;
+        const moveTo = (parent, el, mobilePos) => {
+            if (!parent || !el) return;
+            if (mobile) {
+                const target = Array.from(parent.children).filter(c => c !== el)[mobilePos];
+                if (el.nextElementSibling !== target) parent.insertBefore(el, target || null);
+            } else if (parent.lastElementChild !== el) {
+                parent.appendChild(el);
+            }
+        };
+        if (headRow) {
+            const th = Array.from(headRow.children).find(c => c.textContent.trim() === '관리');
+            moveTo(headRow, th, 1);
+            // [추가] 모바일: 증상은 관리 다음, PC는 구분 다음(원래 자리)
+            const symTh = Array.from(headRow.children).find(c => c.textContent.trim() === '증상');
+            if (symTh) {
+                if (mobile) {
+                    const target = Array.from(headRow.children).filter(c => c !== symTh)[3]; // [수정] 작업일 다음
+                    if (symTh.nextElementSibling !== target) headRow.insertBefore(symTh, target || null);
+                } else {
+                    const typeTh = Array.from(headRow.children).find(c => c.textContent.trim() === '구분');
+                    if (typeTh && typeTh.nextElementSibling !== symTh) headRow.insertBefore(symTh, typeTh.nextElementSibling);
+                }
+            }
+        }
+        if (colgroup) {
+            moveTo(colgroup, colgroup.querySelector('col.col-actions'), 1);
+            const symCol = colgroup.querySelector('col.col-symptom');
+            if (symCol) {
+                if (mobile) {
+                    const target = Array.from(colgroup.children).filter(c => c !== symCol)[3]; // [수정] 작업일 다음
+                    if (symCol.nextElementSibling !== target) colgroup.insertBefore(symCol, target || null);
+                } else {
+                    const typeCol = colgroup.querySelector('col.col-type');
+                    if (typeCol && typeCol.nextElementSibling !== symCol) colgroup.insertBefore(symCol, typeCol.nextElementSibling);
+                }
+            }
+        }
+    }
+
+    if (trackingMobileQuery.addEventListener) {
+        trackingMobileQuery.addEventListener('change', () => { if (document.getElementById('tracking-tbody')) renderRows(); });
     }
 
     function renderRows() {
@@ -162,7 +218,7 @@
 
         tbody.innerHTML = '';
         if (rows.length === 0) {
-            tbody.innerHTML = `<tr><td colspan="13" class="list-empty-msg">${lastWorkCount === 0 ? '등록된 작업이 없습니다.' : '조건에 맞는 작업이 없습니다.'}</td></tr>`;
+            tbody.innerHTML = `<tr><td colspan="12" class="list-empty-msg">${lastWorkCount === 0 ? '등록된 작업이 없습니다.' : '조건에 맞는 작업이 없습니다.'}</td></tr>`;
             return;
         }
 
@@ -177,7 +233,8 @@
             const parts = partsSummary(report);
             const custPerson = report ? (report.discussionPerson || '') : '';
             const dash = '<span class="tracking-muted">-</span>';
-            const reason = w.progressReason ? `<div class="tracking-sub">${esc(w.progressReason)}</div>` : '';
+            // [수정] 'Tracking 체크' 문구는 표시하지 않음 (추가작업 예정 등만)
+            const reason = (w.progressReason && w.progressReason !== 'Tracking 체크') ? `<div class="tracking-sub">${esc(w.progressReason)}</div>` : '';
             // 조치 예정일 (레포트 협의 사항) - 진행중인데 예정일이 지났으면 빨간색 강조
             const dueDate = report ? (report.dueDate || '') : '';
             const dueOverdue = dueDate && w.status === 'progress' && dueDate < localTodayStr();
@@ -185,19 +242,18 @@
                 ? `<span${dueOverdue ? ' style="color:var(--c-red);font-weight:bold" title="조치 예정일 경과"' : ''}>${esc(dueDate)}</span>`
                 : '<span class="tracking-muted">-</span>';
             tr.innerHTML = `
-                <td><span class="tracking-status" style="--st-color:${st.color}">${st.label}</span>${reason}</td>
-                <td>${elapsedCell(w)}</td>
-                <td>${esc(w.baseDate || '-')}</td>
-                <td class="tracking-nowrap" title="${esc(w.site)}">${esc(w.site)}</td>
+                <td class="tc"><div class="tracking-status-line"><span class="tracking-status" style="--st-color:${st.color}">${st.label}</span>${elapsedCell(w)}</div>${reason}</td>
+                <td class="tc">${esc(w.baseDate || '-')}</td>
+                <td class="tracking-nowrap tc" title="${esc(w.site)}">${esc(w.site)}</td>
                 <td class="tracking-equip" title="${esc(w.equipKey)}">${esc(disp.name)}${disp.sub ? ` <span class="equip-serial">[${esc(disp.sub)}]</span>` : ''}</td>
                 <td>${esc(w.parentLog.type || '-')}${w.detailStr ? `<div class="tracking-sub">${esc(w.detailStr)}</div>` : ''}</td>
                 <td class="tracking-content" title="${esc(symptom)}">${symptom ? esc(symptom.split(/\r?\n/)[0]) : dash}</td>
                 <td class="tracking-content" title="${esc(parts)}">${parts ? esc(parts) : dash}</td>
-                <td class="text-center">${w.workCount || '-'}</td>
-                <td class="tracking-nowrap" title="${esc(w.workers.join(', '))}">${esc(w.workers.join(', ') || '-')}</td>
-                <td class="tracking-nowrap" title="${esc(custPerson)}">${custPerson ? esc(custPerson) : dash}</td>
-                <td>${dueCell}</td>
-                <td></td>
+                <td class="text-center tc">${w.workCount || '-'}</td>
+                <td class="tracking-nowrap tc" title="${esc(w.workers.join(', '))}">${esc(w.workers.join(', ') || '-')}</td>
+                <td class="tracking-nowrap tc" title="${esc(custPerson)}">${custPerson ? esc(custPerson) : dash}</td>
+                <td class="tc">${dueCell}</td>
+                <td class="tc"></td>
             `;
 
             // 관리 버튼: 수행된 작업만 Tracking 등록(레포트 작성) / 레포트 / PDF / 정상화 완료
@@ -219,19 +275,10 @@
                 const loginTitle = '로그인 후 사용 가능합니다.';
 
                 if (!w.isFlagged && report) {
-                    // Tracking 완료 건: 레포트는 그대로 두고 상태만 진행중으로 되돌림 (레포트 수정은 '레포트' 버튼)
-                    mkBtn('btn-tracking-open', '재등록',
-                        isLoggedIn ? '정상화 완료를 취소하고 Tracking을 다시 진행합니다. (기존 레포트 유지)' : loginTitle,
-                        async (b) => {
-                            if (!confirm(`[${w.site}] ${disp.name}\n${w.startDate} 작업을 Tracking 진행중으로 재등록하시겠습니까?`)) return;
-                            b.disabled = true;
-                            const ok = await window.setTrackingFlag(w.site, w.equipKey, w.familyId, true);
-                            if (!ok) { b.disabled = false; alert('재등록에 실패했습니다. 다시 시도해주세요.'); return; }
-                            render();
-                        }, !isLoggedIn);
+                    // [수정] Tracking 완료 건의 [재등록]은 레포트 창 안에서 (목록에는 [레포트]만)
                 } else if (!w.isFlagged) {
-                    mkBtn('btn-tracking-open', 'Tracking 등록',
-                        isLoggedIn ? '레포트를 작성하고 정상화 미완료 작업으로 Tracking 시작' : loginTitle,
+                    mkBtn('btn-tracking-open', '등록', // [수정] 명칭 'Tracking 등록' → '등록'
+                        isLoggedIn ? 'Tracking 등록: 레포트를 작성하고 정상화 미완료 작업으로 Tracking 시작' : loginTitle,
                         () => openReportModal(w, disp, 'register'), !isLoggedIn);
                 }
                 if (w.isFlagged || report) {
@@ -239,32 +286,8 @@
                         report ? `레포트 보기/수정/PDF 출력 (최종 수정 ${report.updatedAt} ${report.updatedBy})` : '이 작업의 Tracking 레포트가 아직 없습니다.',
                         () => openReportModal(w, disp, 'edit'), !isLoggedIn);
                 }
-                if (w.isFlagged) {
-                    mkBtn('btn-tracking-close', '정상화 완료',
-                        isLoggedIn ? '최종 증상/원인/조치사항 입력 후 Tracking 체크 해제 (최초 작업 + 추가작업 전체)' : loginTitle,
-                        async (b) => {
-                            b.disabled = true;
-                            const done = await window.openTrackingCloseModal(w.site, w.equipKey, w.familyId, {
-                                targetText: `[${w.site}] ${disp.name} · 최초 작업일 ${w.startDate}`,
-                                notice: w.nextPlanDate ? '※ 예정된 추가작업이 남아 있어 해당 작업이 완료될 때까지 진행중으로 표시됩니다.' : ''
-                            });
-                            if (!done) { b.disabled = false; return; }
-                            render();
-                        }, !isLoggedIn);
-                }
-                if ((w.isFlagged || report) && isAdmin) { // 초기화는 관리자 이상만
-                    mkBtn('btn-tracking-reset', '초기화',
-                        '레포트를 삭제하고 Tracking 등록 전 상태로 되돌립니다. (관리자)',
-                        async (b) => {
-                            const msg = `[${w.site}] ${disp.name}\n${w.startDate} 작업을 Tracking 등록 전 상태로 되돌리시겠습니까?` +
-                                '\n\n- 작성된 레포트가 삭제됩니다. (복구 불가)\n- Tracking 체크가 해제됩니다.';
-                            if (!confirm(msg)) return;
-                            b.disabled = true;
-                            const ok = await resetTracking(w);
-                            if (!ok) b.disabled = false;
-                            render();
-                        }, !isLoggedIn);
-                }
+                // [수정] 정상화 완료 · 초기화는 레포트 창 안에서 (목록 관리 열에서는 삭제)
+                void isAdmin;
                 cell.appendChild(box);
             }
 
@@ -277,9 +300,16 @@
                     window.openEventDetailModal(w.site, w.equipKey, w.openId, false);
                 }
             };
+            // [추가] 모바일: 관리 열을 경과 다음(3번째)으로
+            if (trackingMobileQuery.matches && tr.children.length > 6) {
+                const symptomTd = tr.children[5]; // 증상 (원래 순서: 상태·작업일·사업장·장비·구분·증상 …)
+                tr.insertBefore(tr.lastElementChild, tr.children[1]); // [수정] 관리: 상태 다음
+                tr.insertBefore(symptomTd, tr.children[3]);           // [수정] 증상: 작업일 다음 (상태·관리·작업일·증상)
+            }
             frag.appendChild(tr);
         });
         tbody.appendChild(frag);
+        placeTrackingActionsHeader(); // [추가] 모바일이면 관리 제목·열 너비도 경과 다음으로
     }
 
     /* ----------------------------------------------------------------------
@@ -577,12 +607,12 @@
 
     const FINAL_IDS = ['tracking-report-final-symptom', 'tracking-report-final-cause', 'tracking-report-final-action'];
 
-    function openReportModal(w, disp, mode) {
+    function openReportModal(w, disp, mode, onSaved) {
         const modal = document.getElementById('tracking-report-modal');
         if (!modal) return;
         const report = getReport(w);
         const basic = buildBasic(w, disp);
-        reportCtx = { w, disp, mode };
+        reportCtx = { w, disp, mode, onSaved }; // [추가] onSaved: 저장(·Tracking 시작) 후 호출 (작업 상세 정보 버튼 갱신용)
 
         document.getElementById('tracking-report-title').textContent =
             mode === 'register' ? 'Tracking 등록 - 레포트 작성' : 'Tracking 레포트';
@@ -655,9 +685,178 @@
         }
 
         modal.style.display = 'flex';
+        applyReportEditState(); // [추가] 작성된 레포트는 잠금 / [수정] 중이면 남은 시간
+        refreshReportEditState(w); // [추가] 다른 사람이 [수정]을 눌렀는지 서버에서 최신 상태 확인
         autoGrowReportTextareas();
         requestAnimationFrame(autoGrowReportTextareas); // 모달 레이아웃 반영 후 한 번 더
-        document.getElementById('tracking-report-symptom').focus();
+        if (!reportCtx || !reportCtx.locked) document.getElementById('tracking-report-symptom').focus();
+    }
+
+    /* ----------------------------------------------------------------------
+       [추가] 레포트 단계
+       - Tracking 등록(레포트 작성): 모든 계정
+       - 작성된 레포트: 잠김, [수정](관리자 이상) + [정상화 완료]
+       - [수정] 후 30분: 누구나 수정 가능, [저장] + [수정완료 (남은 시간)], [정상화 완료] 숨김
+       - [수정완료]: 저장 후 잠금 / 30분이 지나면 자동 저장 후 잠금
+       ---------------------------------------------------------------------- */
+    let reportEditTimer = null;
+
+    // [수정] [수정]·[정상화 완료]: 해당 사업장 관리자만 (최종관리자는 전체). 가능하면 '', 아니면 안내 문구
+    function trackingDeniedReason(w, what) {
+        if (!w || typeof window.getSiteManageDeniedReason !== 'function') return '';
+        return window.getSiteManageDeniedReason(window.getSiteGroupOfSite(w.site), what);
+    }
+
+    function reportEditRemain(report) {
+        const sec = Math.max(0, Math.floor((((report && report.editUntilMs) || 0) - Date.now()) / 1000));
+        return `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
+    }
+
+    function setReportLocked(locked) {
+        const modal = document.getElementById('tracking-report-modal');
+        if (!modal) return;
+        modal.classList.toggle('tr-locked', locked);
+        modal.querySelectorAll('.modal-body input, .modal-body textarea, .modal-body select, .modal-body button').forEach(el => {
+            if (locked) {
+                if (el.dataset.trLock) return;
+                el.dataset.trLock = '1';
+                if (el.tagName === 'BUTTON' || el.tagName === 'SELECT') {
+                    el.dataset.trPrevDis = el.disabled ? '1' : '';
+                    el.disabled = true;
+                } else {
+                    el.dataset.trPrevRo = el.readOnly ? '1' : '';
+                    el.readOnly = true;
+                }
+            } else if (el.dataset.trLock) {
+                if ('trPrevDis' in el.dataset) el.disabled = el.dataset.trPrevDis === '1';
+                if ('trPrevRo' in el.dataset) el.readOnly = el.dataset.trPrevRo === '1';
+                delete el.dataset.trLock; delete el.dataset.trPrevDis; delete el.dataset.trPrevRo;
+            }
+        });
+    }
+
+    function applyReportEditState() {
+        if (!reportCtx) return;
+        const { w, mode } = reportCtx;
+        const report = getReport(w);
+        const editing = !!(report && report.editUntilMs && report.editUntilMs > Date.now());
+        const locked = !!report && mode !== 'register' && !editing;
+        reportCtx.locked = locked;
+        reportCtx.editing = editing;
+        setReportLocked(locked);
+
+        const show = (id, on) => { const el = document.getElementById(id); if (el) el.style.display = on ? '' : 'none'; };
+        const saveBtn = document.getElementById('btn-tracking-report-save');
+        const editBtn = document.getElementById('btn-tracking-report-edit');
+        const doneBtn = document.getElementById('btn-tracking-report-edit-done');
+        const closeWorkBtn = document.getElementById('btn-tracking-report-close-work');
+        // [추가] 3단계(정상화 완료 = 레포트 있음 + Tracking 해제): [수정] 대신 [재등록]
+        const closedStage = !!report && !w.isFlagged && mode !== 'register' && !editing;
+        show('btn-tracking-report-save', !locked);
+        show('btn-tracking-report-edit', locked && !closedStage);
+        show('btn-tracking-report-reregister', closedStage);
+        // [추가] 초기화(관리자): 수정 왼쪽, 수정 중에는 숨김
+        show('btn-tracking-report-reset', sessionStorage.getItem('userRole') === 'superadmin' && mode !== 'register' && !editing && (!!report || w.isFlagged)); // [수정] 최종 관리자만
+        show('btn-tracking-report-edit-done', editing);
+        if (closeWorkBtn && editing) closeWorkBtn.style.display = 'none'; // 수정 중에는 정상화 완료 숨김
+        else if (closeWorkBtn) closeWorkBtn.style.display = (mode !== 'register' && w.isFlagged) ? '' : 'none';
+        if (editBtn) {
+            const denied = trackingDeniedReason(w, '[수정]');
+            editBtn.disabled = !!denied;
+            editBtn.classList.toggle('tr-btn-locked', !!denied);
+            editBtn.title = denied || '30분 동안 레포트 수정 (그 동안은 일반 계정도 수정 가능)';
+        }
+        if (closeWorkBtn) {
+            // [추가] 정상화 완료: 해당 사업장 관리자만
+            const denied = trackingDeniedReason(w, '정상화 완료');
+            closeWorkBtn.disabled = !!denied;
+            closeWorkBtn.classList.toggle('tr-btn-locked', !!denied);
+            closeWorkBtn.title = denied || '';
+        }
+        if (saveBtn) saveBtn.title = editing ? '저장 (수정은 계속, 끝내려면 [수정완료])' : '';
+        if (doneBtn) {
+            doneBtn.disabled = false;
+            doneBtn.textContent = `수정완료 (${reportEditRemain(report)})`;
+            doneBtn.title = `수정한 내용을 저장하고 수정을 마칩니다.${report && report.editBy ? ` ([수정]: ${report.editBy})` : ''}`;
+        }
+        if (reportEditTimer) { clearInterval(reportEditTimer); reportEditTimer = null; }
+        if (editing) {
+            reportEditTimer = setInterval(() => {
+                if (!reportCtx) { clearInterval(reportEditTimer); reportEditTimer = null; return; }
+                const r = getReport(reportCtx.w);
+                if (!r || !r.editUntilMs || r.editUntilMs - Date.now() <= 5000) { // 서버 종료 5초 전에 자동 저장
+                    clearInterval(reportEditTimer); reportEditTimer = null;
+                    finishReportEdit(true); // 30분 지남: 자동 저장 후 잠금
+                    return;
+                }
+                if (doneBtn) doneBtn.textContent = `수정완료 (${reportEditRemain(r)})`;
+            }, 1000);
+        }
+    }
+
+    // [추가] 창을 열 때 서버의 최신 레포트로 수정 가능 시간 반영 (다른 계정이 [수정]을 누른 경우)
+    async function refreshReportEditState(w) {
+        try {
+            const res = await fetch(`/api/tracking/report?equipId=${encodeURIComponent(equipIdOf(w))}&familyId=${encodeURIComponent(String(w.familyId))}`,
+                { headers: { 'X-CSRFToken': getCookie('csrf_token') } });
+            const d = await res.json().catch(() => ({}));
+            if (!res.ok || d.status !== 'success' || !d.report) return;
+            const old = getReport(w);
+            reports.set(`${d.report.equipId}|${d.report.familyId}`, d.report);
+            saveReportCache();
+            if (reportCtx && reportCtx.w === w && (!old || (old.editUntilMs || 0) !== (d.report.editUntilMs || 0))) applyReportEditState();
+        } catch (e) { /* 네트워크 오류 시 캐시 상태 유지 */ }
+    }
+
+    async function reportEditRequest(action) {
+        const { w } = reportCtx;
+        const res = await fetch('/api/tracking/report/edit', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCookie('csrf_token') },
+            body: JSON.stringify({ equipId: equipIdOf(w), familyId: String(w.familyId), action })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || data.status !== 'success') throw new Error(data.message || `HTTP ${res.status}`);
+        reports.set(`${data.report.equipId}|${data.report.familyId}`, data.report);
+        saveReportCache();
+        return data.report;
+    }
+
+    async function startReportEdit() {
+        if (!reportCtx) return;
+        const denied = trackingDeniedReason(reportCtx.w, '[수정]');
+        if (denied) { alert(denied); return; }
+        try {
+            await reportEditRequest('start');
+        } catch (e) {
+            alert('수정을 시작하지 못했습니다: ' + e.message);
+            return;
+        }
+        applyReportEditState();
+        render();
+        alert('지금부터 30분 동안 레포트를 수정할 수 있습니다. (그 동안은 일반 계정도 수정 가능)\n다 고친 뒤 [수정완료]를 누르면 저장되고 수정이 끝납니다.\n(30분이 지나면 자동으로 저장하고 수정을 마칩니다.)');
+    }
+
+    async function finishReportEdit(auto) {
+        if (!reportCtx || !reportCtx.editing) return;
+        if (!auto && !confirm('수정한 내용을 저장하고 수정을 마칩니다.\n수정완료 하시겠습니까?')) return;
+        const doneBtn = document.getElementById('btn-tracking-report-edit-done');
+        if (doneBtn) doneBtn.disabled = true;
+        // 시간이 지나 서버가 저장을 거부하지 않도록 남은 시간이 있을 때 먼저 저장
+        const saved = await saveReport({ keepOpen: true, force: true });
+        if (!saved) {
+            if (doneBtn) doneBtn.disabled = false;
+            if (auto) alert('수정 시간(30분)이 지났지만 저장하지 못했습니다.');
+        }
+        try { await reportEditRequest('end'); } catch (e) { console.error(e); }
+        applyReportEditState();
+        render();
+        if (saved) showReportToast(auto ? '수정 시간(30분)이 지나 저장하고 수정을 마쳤습니다.' : '수정이 완료되었습니다.');
+    }
+
+    function closeReportModalEdit() {
+        if (reportEditTimer) { clearInterval(reportEditTimer); reportEditTimer = null; }
+        setReportLocked(false);
     }
 
     // [추가] 증상·조치 사항 입력칸: 내용이 많아지면 글자에 맞춰 높이 자동 확장 (최소 높이는 rows=3 유지)
@@ -679,6 +878,7 @@
     function closeReportModal() {
         const modal = document.getElementById('tracking-report-modal');
         if (modal) modal.style.display = 'none';
+        closeReportModalEdit(); // [추가] 수정 가능 시간은 서버에 남고, 화면 타이머만 정리
         reportCtx = null;
     }
 
@@ -686,6 +886,7 @@
     // opts.keepOpen: 저장 후 레포트 창 유지 (PDF 출력용)
     async function saveReport(opts = {}) {
         if (!reportCtx) return null;
+        if (reportCtx.locked) return getReport(reportCtx.w); // [추가] 잠긴 레포트는 저장 없이 그대로 사용
         const keepOpen = opts && opts.keepOpen === true;
         const { w, disp, mode } = reportCtx;
         const val = id => document.getElementById(id).value.trim();
@@ -749,6 +950,7 @@
                 window.addSystemLog('UPDATE_TRACKING_REPORT', w.equipKey, `Tracking 레포트 ${mode === 'register' ? '작성' : '수정'} (LogID: ${w.familyId})`);
             }
 
+            const onSaved = reportCtx && reportCtx.onSaved; // [추가] 창을 닫기 전에 보관
             if (keepOpen) {
                 // 창 유지: 이후 저장은 수정 모드로
                 reportCtx.mode = 'edit';
@@ -762,6 +964,10 @@
                 closeReportModal();
             }
             render();
+            if (reportCtx) applyReportEditState(); // [추가] 등록 직후 잠금 등 단계 반영
+            if (typeof onSaved === 'function') {
+                try { onSaved(data.report, mode === 'register'); } catch (e) { console.error(e); }
+            }
             return data.report;
         } catch (e) {
             console.error('Failed to save tracking report:', e);
@@ -1085,6 +1291,43 @@
         const partsQty = document.getElementById('tracking-parts-qty');
         if (partsQty) partsQty.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addSelectedPart(); } });
         on('btn-tracking-report-cancel', closeReportModal);
+        on('btn-tracking-report-edit', startReportEdit); // [추가] 30분 수정 시작 (관리자)
+        // [추가] 레포트 창 [재등록]: 정상화 완료 → Tracking 진행중(2단계)으로 (레포트 유지)
+        on('btn-tracking-report-reregister', async () => {
+            if (!reportCtx) return;
+            const { w, disp } = reportCtx;
+            if (!confirm(`[${w.site}] ${disp.name}\n${w.startDate} 작업을 Tracking 진행중으로 재등록하시겠습니까?\n(기존 레포트는 그대로 유지됩니다.)`)) return;
+            const btn = document.getElementById('btn-tracking-report-reregister');
+            if (btn) btn.disabled = true;
+            const ok = await window.setTrackingFlag(w.site, w.equipKey, w.familyId, true);
+            if (btn) btn.disabled = false;
+            if (!ok) { alert('재등록에 실패했습니다. 다시 시도해주세요.'); return; }
+            render();
+            if (typeof window.populateEquipmentIssues === 'function') window.populateEquipmentIssues();
+            // 최신 상태(진행중)로 레포트 창 다시 표시 → [수정] [정상화 완료]
+            const fresh = typeof window.collectTrackingWorks === 'function'
+                ? window.collectTrackingWorks().find(x => x.kind === 'log' && x.site === w.site &&
+                    x.equipKey === w.equipKey && String(x.familyId) === String(w.familyId))
+                : null;
+            openReportModal(fresh || Object.assign({}, w, { isFlagged: true }), disp, 'edit', reportCtx.onSaved);
+        });
+        // [추가] 레포트 창 [초기화] (관리자): 레포트 삭제 + Tracking 해제
+        on('btn-tracking-report-reset', async () => {
+            if (!reportCtx || sessionStorage.getItem('userRole') !== 'superadmin') return; // [수정] 최종 관리자만
+            const { w, disp } = reportCtx;
+            const msg = `[${w.site}] ${disp.name}\n${w.startDate} 작업을 Tracking 등록 전 상태로 되돌리시겠습니까?` +
+                '\n\n- 작성된 레포트가 삭제됩니다. (복구 불가)\n- Tracking 체크가 해제됩니다.';
+            if (!confirm(msg)) return;
+            const btn = document.getElementById('btn-tracking-report-reset');
+            if (btn) btn.disabled = true;
+            const ok = await resetTracking(w);
+            if (btn) btn.disabled = false;
+            if (!ok) return;
+            closeReportModal();
+            render();
+            if (typeof window.populateEquipmentIssues === 'function') window.populateEquipmentIssues();
+        });
+        on('btn-tracking-report-edit-done', () => finishReportEdit(false)); // [추가] 수정완료
         on('btn-tracking-report-save', async () => {
             const saved = await saveReport({ keepOpen: true }); // 저장 후 창 유지
             if (saved) showReportToast('레포트가 저장되었습니다.');
@@ -1113,6 +1356,8 @@
         if (closeWorkBtn) closeWorkBtn.addEventListener('click', async () => {
             if (!reportCtx) return;
             const { w, disp } = reportCtx;
+            const denied = trackingDeniedReason(w, '정상화 완료'); // [추가] 해당 사업장 관리자만
+            if (denied) { alert(denied); return; }
             closeWorkBtn.disabled = true;
             const saved = await saveReport({ keepOpen: true });
             if (!saved) { closeWorkBtn.disabled = false; return; }
@@ -1154,13 +1399,26 @@
             const eid = equipIdOf({ site, equipKey });
             return reports.has(`${eid}|${familyId}`);
         },
-        open(site, equipKey, familyId) {
+        // [수정] mode: 'edit'(레포트) / 'register'(Tracking 등록 - 레포트 작성 후 저장하면 Tracking 시작)
+        open(site, equipKey, familyId, mode = 'edit', onSaved = null) {
             if (typeof window.collectTrackingWorks !== 'function') return false;
             const w = window.collectTrackingWorks().find(x => x.kind === 'log' && x.site === site &&
                 x.equipKey === equipKey && String(x.familyId) === String(familyId));
             if (!w) { alert('해당 작업을 찾을 수 없습니다.'); return false; }
             const models = JSON.parse(localStorage.getItem('equipment_models')) || [];
-            openReportModal(w, equipDisplay(site, equipKey, models), 'edit');
+            // 이미 Tracking 중이면 등록 대신 레포트 창
+            if (mode === 'register' && !w.isFlagged && getReport(w)) {
+                // [추가] 레포트가 이미 있으면 새로 쓰지 않고 재등록 (기존 레포트 유지)
+                if (!confirm('이미 작성된 레포트가 있습니다. 이 레포트로 Tracking을 다시 시작하시겠습니까?')) return false;
+                window.setTrackingFlag(site, equipKey, familyId, true).then(ok => {
+                    if (!ok) { alert('Tracking 등록에 실패했습니다. 다시 시도해주세요.'); return; }
+                    render();
+                    if (typeof onSaved === 'function') onSaved(getReport(w), true);
+                });
+                return true;
+            }
+            const m = (mode === 'register' && !w.isFlagged) ? 'register' : 'edit';
+            openReportModal(w, equipDisplay(site, equipKey, models), m, onSaved);
             return true;
         }
     };
@@ -1172,7 +1430,7 @@
         sessionStorage.removeItem('openTrackingReport');
         try {
             const p = JSON.parse(raw);
-            window.trackingReportBridge.open(p.site, p.equip, p.familyId);
+            window.trackingReportBridge.open(p.site, p.equip, p.familyId, p.mode || 'edit');
         } catch (e) { /* ignore */ }
     }
 
@@ -1189,10 +1447,10 @@
 
         const resetBtn = document.getElementById('btn-tracking-reset');
         if (resetBtn) resetBtn.addEventListener('click', () => {
-            Object.assign(state, { status: '', site: '', type: '', period: 90, age: '', keyword: '' });
+            Object.assign(state, { status: '', site: '', type: '', period: 30, age: '', keyword: '' });
             const set = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
             set('tracking-search-input', '');
-            set('tracking-period-filter', '90');
+            set('tracking-period-filter', '30');
             set('tracking-age-filter', '');
             render();
         });
@@ -1224,4 +1482,35 @@
             if (el) observer.observe(el, { attributes: true, attributeFilter: ['style', 'class'] });
         });
     });
+})();
+
+/* [추가] 모바일: Tracking 목록 높이를 화면에 맞춰 자동 조절 (목록 위쪽부터 화면 아래까지, 나머지는 목록 안에서 스크롤) */
+(function () {
+    const mq = window.matchMedia('(max-width: 768px)');
+    function fitTrackingListHeight() {
+        const wrap = document.querySelector('.tracking-table-wrapper');
+        if (!wrap) return;
+        if (!mq.matches) {
+            wrap.style.height = '';
+            wrap.style.maxHeight = '';
+            wrap.style.flex = '';
+            return;
+        }
+        const viewH = (window.visualViewport && window.visualViewport.height) || window.innerHeight;
+        // [수정] 스크롤 위치와 상관없는 '페이지 맨 위 → 목록 시작' 거리 (스크롤된 상태에서 계산이 틀어져 목록이 커지던 문제)
+        let top = 0;
+        for (let el = wrap; el; el = el.offsetParent) top += el.offsetTop;
+        // 목록 위 영역(제목·건수·필터)을 뺀 나머지 화면 높이 (위 영역이 너무 길면 화면의 40%는 확보), 화면 높이를 넘지 않게
+        const h = Math.min(Math.floor(viewH * 0.9), Math.max(260, Math.floor(viewH - Math.min(Math.max(0, top), viewH * 0.6) - 12)));
+        // [수정] flex: 1 이면 height가 무시되어 목록이 내용만큼 늘어나므로 고정 높이로 (최대 높이도 같이)
+        wrap.style.flex = '0 0 auto';
+        wrap.style.height = h + 'px';
+        wrap.style.maxHeight = h + 'px';
+    }
+    window.fitTrackingListHeight = fitTrackingListHeight;
+    window.addEventListener('resize', fitTrackingListHeight);
+    if (window.visualViewport) window.visualViewport.addEventListener('resize', fitTrackingListHeight);
+    if (mq.addEventListener) mq.addEventListener('change', fitTrackingListHeight);
+    document.addEventListener('DOMContentLoaded', () => setTimeout(fitTrackingListHeight, 0));
+    window.addEventListener('load', fitTrackingListHeight);
 })();

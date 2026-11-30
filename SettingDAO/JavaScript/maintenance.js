@@ -1282,6 +1282,20 @@ function renderLogs() {
                 cb.onclick = (e) => {
                     e.stopPropagation();
                     const newChecked = e.target.checked;
+                    if (newChecked) {
+                        // [수정] Tracking 시작은 레포트 작성 후: Tracking 등록(레포트 작성) 창으로 이동
+                        e.target.checked = false;
+                        if (!confirm('Tracking은 레포트를 작성해야 시작됩니다.\nTracking 등록(레포트 작성) 창으로 이동할까요?')) return;
+                        if (window.trackingReportBridge) {
+                            window.trackingReportBridge.open(currentPath.site, currentPath.equip, String(targetParentId), 'register');
+                        } else {
+                            sessionStorage.setItem('openTrackingReport', JSON.stringify({
+                                site: currentPath.site, equip: currentPath.equip, familyId: String(targetParentId), mode: 'register'
+                            }));
+                            location.href = '/tracking';
+                        }
+                        return;
+                    }
                     document.querySelectorAll(`.issue-share-checkbox[data-family-id="${targetParentId}"]`).forEach(box => {
                         box.checked = newChecked;
                     });

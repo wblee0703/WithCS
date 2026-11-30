@@ -155,7 +155,7 @@
 
 #tracking-table {
     width: 100%;
-    min-width: 1780px; /* 좁은 화면에서는 가로 스크롤 (작업 내용·최근 작업 최소 약 230px 확보) */
+    min-width: 1960px; /* [수정] 좁은 화면에서는 가로 스크롤 (증상 칸 최소 약 340px 확보) */
     border-collapse: collapse;
     font-size: 12px;
     table-layout: fixed; /* 작업 내용 / 최근 작업이 남은 너비를 동일하게 분배 */
@@ -172,7 +172,8 @@
 #tracking-table col.col-worker { width: 200px; }
 #tracking-table col.col-cust { width: 130px; }
 #tracking-table col.col-due { width: 100px; }
-#tracking-table col.col-actions { width: 220px; }
+#tracking-table col.col-actions { width: 130px; } /* [수정] 정상화 완료·초기화가 레포트 창으로 옮겨져 좁게 */
+#tracking-table col.col-parts { width: 220px; }   /* [추가] 필요물품은 고정, 증상이 남은 너비 모두 사용 */
 
 #tracking-table td {
     overflow: hidden;
@@ -352,15 +353,15 @@
     font-size: 11px;
     font-weight: 600;
     white-space: nowrap;
-    background: #1f6feb;
-    border: 1px solid #388bfd;
+    background: #238636; /* [수정] 레포트 버튼 녹색 계열 */
+    border: 1px solid #2ea043;
     color: #ffffff;
     border-radius: 4px;
     cursor: pointer;
 }
 
 .btn-tracking-sub:hover:not(:disabled) {
-    background: #388bfd;
+    background: #2ea043;
 }
 
 .btn-tracking-sub.warn {
@@ -567,30 +568,30 @@
     gap: 8px;
 }
 
-.tracking-report-footer button {
+:is(.tracking-report-footer, .tracking-report-toolbar) button {
     height: 32px;
     border-radius: 4px;
     cursor: pointer;
 }
 
 /* 레포트 창 [저장] 버튼: HOME(index.css)의 밝은 초록 덮어쓰기 방지 → 어느 화면이든 같은 진한 초록 */
-.tracking-report-footer #btn-tracking-report-save {
+.tracking-report-toolbar #btn-tracking-report-save {
     background: #238636 !important;
     border: 1px solid rgba(240, 246, 252, 0.1);
     color: #ffffff;
 }
 
-.tracking-report-footer #btn-tracking-report-save:hover:not(:disabled) {
+.tracking-report-toolbar #btn-tracking-report-save:hover:not(:disabled) {
     background: #2ea043 !important;
 }
 
 /* 레포트 창 [정상화 완료] 버튼: 다른 하단 버튼과 같은 크기 */
-.tracking-report-footer #btn-tracking-report-close-work {
+.tracking-report-toolbar #btn-tracking-report-close-work {
     padding: 5px 15px;
     font-size: 12px;
 }
 
-.tracking-report-footer button:disabled {
+:is(.tracking-report-footer, .tracking-report-toolbar) button:disabled {
     opacity: 0.6;
     cursor: not-allowed;
 }
@@ -905,4 +906,212 @@
         padding: 0 4px;
         font-size: 12px;
     }
+}
+
+/* [추가] 작성된 레포트 잠금: 물품 추가·삭제 숨김, 입력칸은 읽기 전용 */
+#tracking-report-modal.tr-locked .tracking-parts-picker,
+#tracking-report-modal.tr-locked .tracking-parts-del {
+    display: none !important;
+}
+
+#tracking-report-modal.tr-locked .modal-body textarea,
+#tracking-report-modal.tr-locked .modal-body input {
+    cursor: default;
+}
+
+#btn-tracking-report-edit.tr-btn-locked,
+#btn-tracking-report-edit:disabled,
+#btn-tracking-report-close-work.tr-btn-locked {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+
+#btn-tracking-report-edit-done {
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+/* [추가] 모바일: 레포트 필요물품 표에서 물품명·품번 열 숨김 (No · 코드명 · 세부 규격 · 수량만) */
+@media (max-width: 768px) {
+    #tracking-parts-table th:nth-child(3),
+    #tracking-parts-table td:nth-child(3),
+    #tracking-parts-table th:nth-child(5),
+    #tracking-parts-table td:nth-child(5) {
+        display: none;
+    }
+}
+
+/* [추가] 모바일: 필요물품 표 열 너비 (코드명·세부 규격 넓게, 수량 좁게) */
+@media (max-width: 768px) {
+    #tracking-parts-table th:nth-child(1) { width: 26px !important; }   /* No */
+    #tracking-parts-table th:nth-child(2) { width: 42% !important; }    /* 코드명 */
+    #tracking-parts-table th:nth-child(4) { width: auto !important; }   /* 세부 규격: 남는 너비 */
+    #tracking-parts-table th:nth-child(6) { width: 40px !important; }   /* 수량 */
+    #tracking-parts-table th:nth-child(7) { width: 26px !important; }   /* 삭제 */
+
+    #tracking-parts-table th,
+    #tracking-parts-table td {
+        padding-left: 4px;
+        padding-right: 4px;
+    }
+
+    /* 수량 칸: 숫자 증감 화살표 숨겨 좁은 칸에서도 숫자가 보이게 */
+    #tracking-parts-table .tracking-parts-qty-input {
+        padding: 0 2px;
+        -moz-appearance: textfield;
+        appearance: textfield;
+    }
+
+    #tracking-parts-table .tracking-parts-qty-input::-webkit-outer-spin-button,
+    #tracking-parts-table .tracking-parts-qty-input::-webkit-inner-spin-button {
+        -webkit-appearance: none;
+        margin: 0;
+    }
+}
+
+/* [추가] 잠긴 레포트(수정완료 후 등): 필요물품 표의 삭제 열 자체를 숨김 (수정 중에만 표시) */
+#tracking-report-modal.tr-locked #tracking-parts-table th:nth-child(7),
+#tracking-report-modal.tr-locked #tracking-parts-table td:nth-child(7) {
+    display: none;
+}
+
+/* [수정] 레포트 버튼 줄: 제목 아래 고정 (PDF·이미지 왼쪽 / 수정·저장·수정완료·정상화 완료 오른쪽) */
+.tracking-report-toolbar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 10px 15px;
+    border-bottom: 1px solid var(--c-border);
+    flex-shrink: 0;
+}
+
+.tracking-report-toolbar .trt-group {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.tracking-report-toolbar .trt-right {
+    margin-left: auto;
+}
+
+.tracking-report-toolbar button {
+    height: 30px;
+    padding: 0 12px;
+    font-size: 12px;
+    white-space: nowrap;
+}
+
+.tracking-report-toolbar button[style*="display: none"] {
+    display: none !important;
+}
+
+.tracking-report-footer {
+    justify-content: flex-end;
+}
+
+@media (max-width: 768px) {
+    .tracking-report-toolbar {
+        padding: 8px 10px;
+        gap: 6px;
+    }
+
+    .tracking-report-toolbar button {
+        padding: 0 9px;
+    }
+}
+
+/* [추가] 레포트 창 [초기화] (관리자) */
+.tracking-report-toolbar #btn-tracking-report-reset {
+    background: transparent;
+    border: 1px solid var(--c-red, #f85149);
+    color: var(--c-red, #f85149);
+}
+
+.tracking-report-toolbar #btn-tracking-report-reset:hover:not(:disabled) {
+    background: rgba(248, 81, 73, 0.12);
+}
+
+/* [추가] 웹(PC): 좌우 스크롤 없이 한 화면에 보이도록 열 너비 축소, 증상이 남은 너비 사용
+   - 모바일(768px 이하)은 기존처럼 넓은 표 + 가로 스크롤 */
+@media (min-width: 769px) {
+    #tracking-table {
+        min-width: 0;
+    }
+
+    #tracking-table col.col-status { width: 84px; }
+    #tracking-table col.col-elapsed { width: 60px; }
+    #tracking-table col.col-date { width: 88px; }
+    #tracking-table col.col-site { width: 90px; }
+    #tracking-table col.col-equip { width: 180px; }
+    #tracking-table col.col-type { width: 140px; }
+    #tracking-table col.col-parts { width: 160px; }
+    #tracking-table col.col-count { width: 50px; }
+    #tracking-table col.col-worker { width: 110px; }
+    #tracking-table col.col-cust { width: 100px; }
+    #tracking-table col.col-due { width: 88px; }
+    #tracking-table col.col-actions { width: 110px; }
+}
+
+/* [추가] 상태 칸에 경과(D+일)를 함께 표시 (경과 열 삭제) */
+.tracking-status-line {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+@media (min-width: 769px) {
+    #tracking-table col.col-status { width: 130px; }
+}
+
+@media (max-width: 768px) {
+    #tracking-table col.col-status { width: 130px; }
+}
+
+/* [수정] 레포트 버튼: 누른 뒤 남는 파란 포커스 테두리 제거 (녹색 테두리 유지) */
+.btn-tracking-sub,
+.btn-tracking-sub:focus,
+.btn-tracking-sub:active {
+    border-color: #2ea043;
+    outline: none;
+    box-shadow: none;
+}
+
+/* [수정] 상태 칸: 상태 / 경과(D+일) 각각 한 줄씩 */
+.tracking-status-line {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 3px;
+}
+
+/* [수정] 상태 칸 너비: 상태·경과 두 줄이라 가장 긴 '정상화완료'가 들어가는 만큼으로 줄임 */
+#tracking-table col.col-status { width: 92px !important; }
+
+/* [수정] 관리 열 좁게 (등록 / 레포트 버튼 1개만 표시) */
+#tracking-table col.col-actions { width: 86px !important; }
+#tracking-table .tracking-actions { justify-content: center; }
+
+/* [추가] 목록 제목: 가운데 정렬 (장비·구분·증상·필요물품은 내용처럼 왼쪽 정렬) */
+#tracking-table thead th {
+    text-align: center;
+}
+
+#tracking-table thead th.th-left {
+    text-align: left;
+}
+
+/* [추가] 가운데 정렬한 열은 내용도 가운데 (상태·작업일·사업장·작업 수·담당자·고객사 담당자·조치 예정일·관리) */
+#tracking-table td.tc {
+    text-align: center;
+}
+
+#tracking-table td.tc .tracking-status-line {
+    align-items: center;
+}
+
+#tracking-table td.tc .tracking-actions {
+    justify-content: center;
 }
