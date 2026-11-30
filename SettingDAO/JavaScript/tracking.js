@@ -61,8 +61,26 @@
     }
 
     // 사업장/구분/기간/경과/검색 필터 (상태 필터 제외 - 상태 카드 건수 계산용)
+    // [수정] 사업장 필터는 사업장 구분(SEC, SKH 이천 등)으로
+    function siteGroupOf(site) {
+        return typeof window.getSiteGroupOfSite === 'function' ? window.getSiteGroupOfSite(site) : '기타사업장';
+    }
+
+    // [추가] 로그인 계정의 사업장 구분 (소속 부서 기준 → 계정 사업장), 없으면 ''
+    function accountSiteGroup() {
+        const deptSite = typeof window.getSiteByDepartment === 'function' ? window.getSiteByDepartment(sessionStorage.getItem('userDepartment')) : '';
+        if (deptSite) return deptSite;
+        const raw = String(sessionStorage.getItem('userSite') || (window.currentUser && window.currentUser.site) || '').trim();
+        if (!raw || ['전체', '구분없음', 'None', 'null'].includes(raw)) return '';
+        try {
+            if (localStorage.getItem(`site_meta_${raw}`)) return siteGroupOf(raw); // 사업장명이면 구분으로
+        } catch (e) { }
+        return raw;
+    }
+    let siteAutoDone = false; // [추가] 계정 사업장 자동 필터는 화면을 열 때 한 번만
+
     function passesBaseFilters(w, disp) {
-        if (state.site && w.site !== state.site) return false;
+        if (state.site && siteGroupOf(w.site) !== state.site) return false;
         if (state.type && (w.parentLog.type || '') !== state.type) return false;
         if (state.period > 0 && w.status !== 'progress' && !w.isFlagged && daysFromToday(w.filterDate) > state.period) return false; // [수정] Tracking 진행중은 기간과 관계없이 표시
         if (state.age) {
@@ -132,8 +150,14 @@
         // 필터 옵션 갱신
         const siteSel = document.getElementById('tracking-site-filter');
         const typeSel = document.getElementById('tracking-type-filter');
-        const sites = [...new Set(works.map(w => w.site))].sort();
+        const sites = [...new Set(works.map(w => siteGroupOf(w.site)))].sort();
         const types = [...new Set(works.map(w => w.parentLog.type).filter(Boolean))].sort();
+        // [추가] 처음 열 때 계정 사업장 구분으로 필터 (작업 목록을 받은 뒤 한 번만, 목록에 없으면 전체)
+        if (!siteAutoDone && works.length) {
+            siteAutoDone = true;
+            const mine = accountSiteGroup();
+            if (!state.site && mine && sites.includes(mine)) state.site = mine;
+        }
         if (state.site && !sites.includes(state.site)) state.site = '';
         if (state.type && !types.includes(state.type)) state.type = '';
         if (siteSel) fillSelect(siteSel, sites, '전체 사업장', state.site);
