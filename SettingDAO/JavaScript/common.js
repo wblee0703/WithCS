@@ -7213,30 +7213,52 @@ window.getLogsSince = function () {
     try { return JSON.parse(localStorage.getItem('logs_since')) || ''; } catch (e) { return ''; }
 };
 
-function __dayBefore(dateStr) {
+function __addDays(dateStr, n) {
     const m = String(dateStr || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
     if (!m) return '';
-    const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]) - 1);
+    const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + n);
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+function __dayBefore(dateStr) { return __addDays(dateStr, -1); }
+
+// from~to 안에서 아직 없는 가장 늦은 날짜 ('' = 모두 있음)
+//  - 있는 이력: logs_since 이후(전체 데이터) + 이 페이지에서 받아 합친 기간들
+function __lastMissingDay(from, to) {
+    const since = window.getLogsSince();
+    if (!since) return '';
+    from = String(from || '').slice(0, 10);
+    let end = String(to || '').slice(0, 10);
+    if (!end || end >= since) end = __dayBefore(since);
+    // 받아 둔 기간에 들어 있으면 그 기간 시작 전날로 내려가며 확인
+    let moved = true;
+    while (moved && end) {
+        moved = false;
+        for (const r of window.__logRanges) {
+            if ((r.from || '') <= end && r.to >= end) {
+                if (!r.from) return '';            // 처음부터 받아 둠
+                end = __dayBefore(r.from);
+                moved = true;
+            }
+        }
+    }
+    if (!end || (from && end < from)) return '';
+    return end;
 }
 
 // from~to 기간의 작업 이력이 이미 브라우저에 있는지 (from 이 '' 이면 처음부터)
 window.isLogsRangeReady = function (from, to) {
-    const since = window.getLogsSince();
-    if (!since) return true;                       // 기간 제한 없음 (전체 이력 보유)
-    from = String(from || '').slice(0, 10);
-    if (from && from >= since) return true;        // 전체 데이터 안의 기간
-    const needTo = (to && String(to).slice(0, 10) < since) ? String(to).slice(0, 10) : __dayBefore(since);
-    if (needTo && from && needTo < from) return true;
-    return window.__logRanges.some(r => (r.from || '') <= from && r.to >= needTo);
+    return !__lastMissingDay(from, to);
 };
 
-// 필요한 기간의 오래된 이력만 받아 브라우저 저장소의 장비별 이력에 합침 → Promise<boolean>
+// 없는 기간의 이력을 받아 브라우저 저장소의 장비별 이력에 합침 → Promise<boolean>
+//  - [수정] 조금씩 여러 번 받지 않도록, 없는 마지막 날부터 거꾸로 1년치를 한 번에 받음
+//    (필요한 기간이 1년보다 길면 필요한 만큼, 시작일이 없으면 처음부터)
 window.ensureLogsRange = function (from, to) {
-    if (window.isLogsRangeReady(from, to)) return Promise.resolve(true);
-    const since = window.getLogsSince();
-    const f = String(from || '').slice(0, 10);
-    const t = (to && String(to).slice(0, 10) < since) ? String(to).slice(0, 10) : __dayBefore(since);
+    const t = __lastMissingDay(from, to);
+    if (!t) return Promise.resolve(true);
+    const need = String(from || '').slice(0, 10);
+    const yearBack = __addDays(t, -364);
+    const f = !need ? '' : (need < yearBack ? need : yearBack);
     const reqKey = `${f}|${t}`;
     if (__logRangeInflight.has(reqKey)) return __logRangeInflight.get(reqKey);
     if (typeof window.showLoading === 'function') window.showLoading('이전 작업 이력을 불러오는 중입니다...');

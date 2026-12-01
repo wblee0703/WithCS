@@ -1273,9 +1273,9 @@ def parse_part_item_string(raw_str):
 def log_history_cutoff():
     """[추가] 전체 데이터(/api/data)에 넣을 작업 이력 시작일 (YYYY-MM-DD, KST). LOG_HISTORY_DAYS=0 이면 '' (전체)"""
     try:
-        days = int(os.environ.get('LOG_HISTORY_DAYS', '183') or 0)
+        days = int(os.environ.get('LOG_HISTORY_DAYS', '365') or 0)
     except ValueError:
-        days = 183
+        days = 365
     if days <= 0:
         return ''
     return ((datetime.now(timezone.utc) + timedelta(hours=9)).date() - timedelta(days=days)).strftime('%Y-%m-%d')
@@ -1583,7 +1583,7 @@ def load_data():
         if l.equip_id:
             n_eid = unicodedata.normalize('NFC', str(l.equip_id).strip())
             log_items.setdefault(n_eid, []).append(l)
-    # [추가] 작업 이력 기간 제한 (LOG_HISTORY_DAYS, 기본 183일(약 6개월) / 0 = 전체)
+    # [추가] 작업 이력 기간 제한 (LOG_HISTORY_DAYS, 기본 365일 / 0 = 전체)
     #  - 그보다 오래된 이력은 화면에서 필요할 때 /api/logs/range, /api/equipment/detail 로 따로 받음
     cutoff = log_history_cutoff()
     data['logs_since'] = cutoff
