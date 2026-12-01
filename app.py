@@ -3485,7 +3485,37 @@ def get_tracking_works():
         except Exception:
             db.session.rollback()
         logs_by_eq = {}
-        for l in LogItem.query.options(defer(LogItem.image_data)).all():
+        if days_limit:
+            # [속도] 전체 이력을 다 읽지 않고 목록에 나올 수 있는 묶음만 읽음
+            #  1) 후보: 기간 안 작업 / Tracking 체크 / 작업예정 (id·원본 id만 조회)
+            #  2) 후보와 연결된 이력(원본·추가작업·예정)을 연결이 끝날 때까지 모아 읽음 → 묶음 계산은 전체와 동일
+            cutoff = (datetime.strptime(today, '%Y-%m-%d') - timedelta(days=days_limit)).strftime('%Y-%m-%d')
+            cand = db.session.query(LogItem.id, LogItem.original_log_id).filter(or_(
+                LogItem.date >= cutoff, LogItem.is_issue_shared == True, LogItem.status == '작업예정')).all()
+            ids = set()
+            for i, o in cand:
+                ids.add(str(i))
+                if o:
+                    ids.add(str(o))
+            rows, seen, frontier = {}, set(), set(ids)
+            while frontier:
+                seen |= frontier
+                fl = list(frontier)
+                frontier = set()
+                for k in range(0, len(fl), 500):
+                    part = fl[k:k + 500]
+                    for l in LogItem.query.options(defer(LogItem.image_data)).filter(
+                            or_(LogItem.id.in_(part), LogItem.original_log_id.in_(part))).all():
+                        if str(l.id) in rows:
+                            continue
+                        rows[str(l.id)] = l
+                        for x in (str(l.id), str(l.original_log_id or '')):
+                            if x and x not in seen:
+                                frontier.add(x)
+            log_rows = list(rows.values())
+        else:
+            log_rows = LogItem.query.options(defer(LogItem.image_data)).all()
+        for l in log_rows:
             if l.equip_id:
                 logs_by_eq.setdefault(unicodedata.normalize('NFC', str(l.equip_id).strip()), []).append(l)
 
