@@ -494,6 +494,16 @@ function renderOperationEquips(sites) {
 }
 
 function calculateOperationRate() {
+    // [추가] 고른 연도가 최근 기간 밖이면 그 연도 이력을 받은 뒤 계산
+    const y = currentOpFilters.year;
+    if (y && typeof window.isLogsRangeReady === 'function' && !window.isLogsRangeReady(`${y}-01-01`, `${y}-12-31`)) {
+        window.ensureLogsRange(`${y}-01-01`, `${y}-12-31`).then(ok => { if (ok) calculateOperationRateNow(); });
+        return;
+    }
+    calculateOperationRateNow();
+}
+
+function calculateOperationRateNow() {
     const { sites, equip, selectedEquipSite, year } = currentOpFilters;
     if (!year) return alert('조회 연도를 설정해주세요.');
 

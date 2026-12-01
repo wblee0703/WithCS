@@ -1096,6 +1096,13 @@ function checkMemoUnsavedChanges() {
 }
 
 function renderLogs() {
+    // [추가] 최근 기간 밖 이력도 보이도록 그 장비 전체 이력을 받아 다시 그림 (받는 동안은 있는 이력으로 표시)
+    if (currentPath && typeof window.isEquipHistoryComplete === 'function' && !window.isEquipHistoryComplete(currentPath.site, currentPath.equip)) {
+        const p = { site: currentPath.site, equip: currentPath.equip };
+        window.ensureEquipmentHistory(p.site, p.equip).then(ok => {
+            if (ok && currentPath && currentPath.site === p.site && currentPath.equip === p.equip) renderLogs();
+        });
+    }
     const key = `details_${currentPath.site}_${currentPath.equip}`;
     const data = JSON.parse(localStorage.getItem(key)) || { maint: [], logs: [], memo: "" };
     if (!data.logs) data.logs = []; // 기존 데이터 호환성 처리

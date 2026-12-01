@@ -26,10 +26,10 @@
                 <option value="">전체 구분</option>
             </select>
             <select id="tracking-period-filter" class="input-dark" title="완료 작업에 적용 (진행중은 항상 표시)">
-                <option value="30" selected>최근/향후 1개월</option>
-                <option value="90">최근/향후 3개월</option>
-                <option value="180">최근/향후 6개월</option>
-                <option value="365">최근/향후 1년</option>
+                <option value="30" selected>최근 1개월</option>
+                <option value="90">최근 3개월</option>
+                <option value="180">최근 6개월</option>
+                <option value="365">최근 1년</option>
                 <option value="0">전체 기간</option>
             </select>
             <select id="tracking-age-filter" class="input-dark" title="진행중 작업의 경과일 기준">
@@ -89,5 +89,5 @@
 {% endblock %}
 
 {% block extra_js %}
-<script src="{{ url_for('SettingDAO', filename='JavaScript/tracking.js') }}?v=1.9.4-savechk"></script>
+<script src="{{ url_for('SettingDAO', filename='JavaScript/tracking.js') }}?v=2.0.1-m1"></script>
 {% endblock %}

@@ -4646,6 +4646,11 @@ window.toggleAnalysisColumn = function (col) {
  */
 function getEquipWorkLogs() {
     if (!currentSelectedSite || !currentSelectedEquip) return [];
+    // [추가] 최근 기간 밖 이력도 보이도록 그 장비 전체 이력을 받아 차트 다시 그림
+    if (typeof window.isEquipHistoryComplete === 'function' && currentSelectedEquip.key &&
+        !window.isEquipHistoryComplete(currentSelectedSite, currentSelectedEquip.key)) {
+        window.ensureEquipmentHistory(currentSelectedSite, currentSelectedEquip.key).then(ok => { if (ok) updateAnalysisChart(); });
+    }
 
     let rawLogs = [];
     const site = currentSelectedSite;

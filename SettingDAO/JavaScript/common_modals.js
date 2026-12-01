@@ -495,6 +495,11 @@ function setSplitDateTimeDisabled(prefix, disabled) {
 
 /* --- 1.2 모달 열기 (Open) --- */
 function openEventDetailModal(site, equip, id, isCompleted, options = {}) {
+    // [추가] 최근 기간 밖 이력일 수 있으므로 그 장비 전체 이력을 먼저 받음
+    if (typeof window.isEquipHistoryComplete === 'function' && !window.isEquipHistoryComplete(site, equip)) {
+        window.ensureEquipmentHistory(site, equip).then(() => openEventDetailModal(site, equip, id, isCompleted, options));
+        return;
+    }
     if (typeof window.checkSessionValid === 'function' && !window.checkSessionValid()) return;
     const modal = document.getElementById('event-detail-modal');
     if (!modal) return;

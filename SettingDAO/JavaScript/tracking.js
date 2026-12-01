@@ -1,6 +1,7 @@
 /* ==========================================================================
    Tracking - 장비 점검 일정 등록 작업 현황 / 정상화 미완료 추적 페이지
-   데이터: common.js 의 window.collectTrackingWorks()
+   데이터: [수정] 목록은 /api/tracking/works (서버 계산), 항목·레포트를 열 때 그 장비만 /api/equipment/detail
+          (장비 1대 계산은 common.js 의 window.collectTrackingWorksFor)
    ========================================================================== */
 (function () {
     const state = {
@@ -28,12 +29,12 @@
     const custNameCache = new Map(); // render() 마다 초기화
     let lastBaseRows = [];  // 마지막 render() 결과 (상태 필터 적용 전)
     let lastWorkCount = 0;
-    function equipDisplay(site, equipKey, models) {
+    function equipDisplay(site, equipKey, models, modelAbbr) {
         const parts = equipKey.split('::');
         const name = parts[0];
         const serial = parts[1] || '';
         const model = models.find(m => m.name === name);
-        const displayName = (model && model.abbr) ? model.abbr : name;
+        const displayName = modelAbbr || ((model && model.abbr) ? model.abbr : name); // [수정] 서버 목록의 약어 우선
         let custName = parts[2] || '';
         if (!custName) {
             const ck = `${site}|${equipKey}`;
@@ -57,13 +58,17 @@
         const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
         const n = new Date();
         const t = new Date(n.getFullYear(), n.getMonth(), n.getDate());
-        return Math.abs(Math.round((t - d) / 86400000));
+        return Math.round((t - d) / 86400000); // [수정] 최근(지난 날짜) 기준, 향후는 사용하지 않음
     }
 
     // 사업장/구분/기간/경과/검색 필터 (상태 필터 제외 - 상태 카드 건수 계산용)
     // [수정] 사업장 필터는 사업장 구분(SEC, SKH 이천 등)으로
     function siteGroupOf(site) {
         return typeof window.getSiteGroupOfSite === 'function' ? window.getSiteGroupOfSite(site) : '기타사업장';
+    }
+    // [추가] 서버 목록은 사업장 구분을 함께 받음
+    function groupOfWork(w) {
+        return w.siteGroup || siteGroupOf(w.site);
     }
 
     // [추가] 로그인 계정의 사업장 구분 (소속 부서 기준 → 계정 사업장), 없으면 ''
@@ -80,7 +85,7 @@
     let siteAutoDone = false; // [추가] 계정 사업장 자동 필터는 화면을 열 때 한 번만
 
     function passesBaseFilters(w, disp) {
-        if (state.site && siteGroupOf(w.site) !== state.site) return false;
+        if (state.site && groupOfWork(w) !== state.site) return false;
         if (state.type && (w.parentLog.type || '') !== state.type) return false;
         if (state.period > 0 && w.status !== 'progress' && !w.isFlagged && daysFromToday(w.filterDate) > state.period) return false; // [수정] Tracking 진행중은 기간과 관계없이 표시
         if (state.age) {
@@ -141,8 +146,21 @@
         const tbody = document.getElementById('tracking-tbody');
         if (!tbody || typeof window.collectTrackingWorks !== 'function') return;
 
-        // 작업 예정(예정/지연) 일정은 제외하고 수행된 작업만 표시
-        const works = window.collectTrackingWorks().filter(w => w.kind === 'log');
+        // [추가] 목록은 서버 최신 데이터 + 레포트를 모두 받은 뒤 한 번에 표시
+        //  (브라우저에 저장된 지난 데이터로 먼저 그렸다가 나중에 항목이 늘어나는 현상 방지)
+        if (sessionStorage.getItem('isLoggedIn') === 'true' && (!worksReady || !reportsReady)) {
+            if (!tbody.dataset.loading) {
+                tbody.dataset.loading = '1';
+                tbody.innerHTML = '<tr><td colspan="12" class="list-empty-msg">Tracking 목록을 불러오는 중입니다...</td></tr>';
+                const summary = document.getElementById('tracking-summary');
+                if (summary) summary.innerHTML = '';
+            }
+            return;
+        }
+        delete tbody.dataset.loading;
+
+        // [수정] 목록은 서버에서 받은 Tracking 전용 목록 (수행된 작업만, 이미지·전체 데이터 없이)
+        const works = serverWorks;
         custNameCache.clear();
         equipIdCache.clear();
         const models = JSON.parse(localStorage.getItem('equipment_models')) || [];
@@ -150,7 +168,7 @@
         // 필터 옵션 갱신
         const siteSel = document.getElementById('tracking-site-filter');
         const typeSel = document.getElementById('tracking-type-filter');
-        const sites = [...new Set(works.map(w => siteGroupOf(w.site)))].sort();
+        const sites = [...new Set(works.map(w => groupOfWork(w)))].sort();
         const types = [...new Set(works.map(w => w.parentLog.type).filter(Boolean))].sort();
         // [추가] 처음 열 때 계정 사업장 구분으로 필터 (작업 목록을 받은 뒤 한 번만, 목록에 없으면 전체)
         if (!siteAutoDone && works.length) {
@@ -166,7 +184,7 @@
         const baseRows = works
             .map(w => {
                 const report = getReport(w); // 행마다 1회만 조회 → 카드 필터 시 재조회 없음
-                return { w, report, vs: (w.status === 'done' && report) ? 'tracked' : w.status, disp: equipDisplay(w.site, w.equipKey, models) };
+                return { w, report, vs: (w.status === 'done' && report) ? 'tracked' : w.status, disp: equipDisplay(w.site, w.equipKey, models, w.modelAbbr) };
             })
             .filter(({ w, disp }) => passesBaseFilters(w, disp));
         // [추가] Tracking 진행중(체크된 작업)은 날짜와 관계없이 맨 위 (나머지 순서는 그대로)
@@ -303,20 +321,22 @@
                 } else if (!w.isFlagged) {
                     mkBtn('btn-tracking-open', '등록', // [수정] 명칭 'Tracking 등록' → '등록'
                         isLoggedIn ? 'Tracking 등록: 레포트를 작성하고 정상화 미완료 작업으로 Tracking 시작' : loginTitle,
-                        () => openReportModal(w, disp, 'register'), !isLoggedIn);
+                        () => openReportFromList(w, disp, 'register'), !isLoggedIn);
                 }
                 if (w.isFlagged || report) {
                     mkBtn(report ? 'btn-tracking-sub' : 'btn-tracking-sub warn', report ? '레포트' : '레포트 작성',
                         report ? `레포트 보기/수정/PDF 출력 (최종 수정 ${report.updatedAt} ${report.updatedBy})` : '이 작업의 Tracking 레포트가 아직 없습니다.',
-                        () => openReportModal(w, disp, 'edit'), !isLoggedIn);
+                        () => openReportFromList(w, disp, 'edit'), !isLoggedIn);
                 }
                 // [수정] 정상화 완료 · 초기화는 레포트 창 안에서 (목록 관리 열에서는 삭제)
                 void isAdmin;
                 cell.appendChild(box);
             }
 
-            tr.onclick = () => {
+            tr.onclick = async () => {
                 if (w.kind === 'log') {
+                    // [수정] 클릭한 장비 데이터만 서버에서 받은 뒤 추가 작업 내역 열기
+                    if (!(await ensureWorkDetail(w))) return;
                     if (typeof window.openExtraWorkHistoryModal === 'function') {
                         window.openExtraWorkHistoryModal(w.site, w.equipKey, w.familyId, { hideMove: true });
                     }
@@ -345,6 +365,7 @@
     // 장비 DB ID 캐시: getEquipmentDbId 는 호출마다 localStorage JSON 을 파싱하므로 장비별 1회만 계산 (render() 마다 초기화)
     const equipIdCache = new Map();
     function equipIdOf(w) {
+        if (w.equipId) return w.equipId; // [추가] 서버 목록은 장비 ID 포함
         const ck = `${w.site}|${w.equipKey}`;
         if (!equipIdCache.has(ck)) {
             equipIdCache.set(ck, typeof window.getEquipmentDbId === 'function' ? window.getEquipmentDbId(w.site, w.equipKey) : `${w.site}::${w.equipKey}`);
@@ -394,8 +415,78 @@
         requestAnimationFrame(() => { renderQueued = false; render(); });
     }
 
+    /* ----------------------------------------------------------------------
+       [추가] Tracking 목록: 서버 전용 목록(/api/tracking/works)만 받음
+       - 기간 필터(완료 작업)는 서버에서 적용, 진행중·Tracking 체크는 항상 포함
+       - 항목·레포트를 열 때는 그 장비 데이터만 /api/equipment/detail 로 받음
+       ---------------------------------------------------------------------- */
+    let serverWorks = [];
+    let worksReady = false;
+    let worksSeq = 0;
+    let worksInflight = null; // { days, promise } 같은 기간 요청이 진행 중이면 재사용 (페이지 진입 시 중복 요청 방지)
+    function loadWorks(force) {
+        if (sessionStorage.getItem('isLoggedIn') !== 'true' || !document.getElementById('tracking-tbody')) return Promise.resolve();
+        const days = state.period || 0;
+        if (!force && worksInflight && worksInflight.days === days) return worksInflight.promise;
+        const seq = ++worksSeq;
+        const promise = fetch(`/api/tracking/works?days=${encodeURIComponent(days)}`, { headers: { 'X-CSRFToken': getCookie('csrf_token') } })
+            .then(res => res.json())
+            .then(d => {
+                if (seq !== worksSeq) return; // 그 사이 다시 요청한 경우 최신 요청만 반영
+                if (d.status !== 'success') throw new Error(d.message || '목록 오류');
+                serverWorks = (d.works || []).map(w => Object.assign(w, {
+                    openId: w.familyId,
+                    level: window.getTrackingAgeLevel(w.status === 'progress' ? w.days : 0),
+                    detailStr: window.formatTrackingDetailType(w.parentLog),
+                    contentSummary: window.summarizeTrackingContent(w.parentLog),
+                    lastContentSummary: window.summarizeTrackingContent(w.lastLog)
+                }));
+                worksReady = true;
+                scheduleRender();
+            })
+            .catch(err => {
+                console.error('Failed to load tracking works:', err);
+                if (seq === worksSeq && !worksReady) {
+                    const tbody = document.getElementById('tracking-tbody');
+                    if (tbody) tbody.innerHTML = '<tr><td colspan="12" class="list-empty-msg">Tracking 목록을 불러오지 못했습니다. 새로고침해 주세요.</td></tr>';
+                }
+            })
+            .finally(() => {
+                if (worksInflight && worksInflight.promise === promise) worksInflight = null;
+            });
+        worksInflight = { days, promise };
+        return promise;
+    }
+
+    // 목록 다시 받기 (작업·Tracking 상태가 바뀐 뒤)
+    function refreshList() {
+        if (!document.getElementById('tracking-tbody')) return Promise.resolve();
+        return loadWorks(true); // 저장 직후 상태를 받도록 항상 새로 요청
+    }
+
+    // 장비 1대 데이터 받기 → 브라우저 저장소의 최신 데이터로 해당 작업 다시 계산
+    async function ensureWorkDetail(w) {
+        const eid = w.equipId || equipIdOf(w);
+        const r = typeof window.loadEquipmentDetail === 'function' ? await window.loadEquipmentDetail(eid) : null;
+        if (!r) {
+            alert('장비 정보를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.');
+            return null;
+        }
+        const fresh = typeof window.collectTrackingWorksFor === 'function'
+            ? window.collectTrackingWorksFor(r.site, r.equipKey).find(x => x.kind === 'log' && String(x.familyId) === String(w.familyId))
+            : null;
+        return fresh ? Object.assign(fresh, { equipId: r.equipId, siteGroup: w.siteGroup, modelAbbr: w.modelAbbr }) : w;
+    }
+
+    async function openReportFromList(w, disp, mode) {
+        const fresh = await ensureWorkDetail(w);
+        if (!fresh) return;
+        openReportModal(fresh, disp, mode);
+    }
+
     let reportsLoading = null;
     let reportsLoadedAt = 0;
+    let reportsReady = false; // [추가] 페이지 진입 후 레포트를 서버에서 한 번 받았는지 (목록 1회 표시용)
     function loadReports(force) {
         if (sessionStorage.getItem('isLoggedIn') !== 'true') return Promise.resolve();
         if (reportsLoading) return reportsLoading;                       // 진행 중인 요청 재사용
@@ -420,6 +511,10 @@
                 console.error('Failed to load tracking reports:', e);
             } finally {
                 reportsLoading = null;
+                if (!reportsReady) { // [추가] 첫 수신(실패 포함) 후 목록 표시
+                    reportsReady = true;
+                    scheduleRender();
+                }
             }
         })();
         return reportsLoading;
@@ -989,7 +1084,7 @@
                 if (!ok) {
                     alert('레포트는 저장되었지만 Tracking 등록에 실패했습니다. 다시 시도해주세요.');
                     unlock();
-                    render();
+                    refreshList();
                     return null;
                 }
                 w.isFlagged = true;
@@ -1011,7 +1106,7 @@
             } else {
                 closeReportModal();
             }
-            render();
+            refreshList(); // [수정] 저장 후 목록 다시 받기 (Tracking 등록 등 상태 반영)
             if (reportCtx) applyReportEditState(); // [추가] 등록 직후 잠금 등 단계 반영
             if (typeof onSaved === 'function') {
                 try { onSaved(data.report, mode === 'register'); } catch (e) { console.error(e); }
@@ -1350,11 +1445,11 @@
             const ok = await window.setTrackingFlag(w.site, w.equipKey, w.familyId, true);
             if (btn) btn.disabled = false;
             if (!ok) { alert('재등록에 실패했습니다. 다시 시도해주세요.'); return; }
-            render();
+            refreshList();
             if (typeof window.populateEquipmentIssues === 'function') window.populateEquipmentIssues();
             // 최신 상태(진행중)로 레포트 창 다시 표시 → [수정] [정상화 완료]
-            const fresh = typeof window.collectTrackingWorks === 'function'
-                ? window.collectTrackingWorks().find(x => x.kind === 'log' && x.site === w.site &&
+            const fresh = typeof window.collectTrackingWorksFor === 'function'
+                ? window.collectTrackingWorksFor(w.site, w.equipKey).find(x => x.kind === 'log' && x.site === w.site &&
                     x.equipKey === w.equipKey && String(x.familyId) === String(w.familyId))
                 : null;
             openReportModal(fresh || Object.assign({}, w, { isFlagged: true }), disp, 'edit', reportCtx.onSaved);
@@ -1372,7 +1467,7 @@
             if (btn) btn.disabled = false;
             if (!ok) return;
             closeReportModal();
-            render();
+            refreshList();
             if (typeof window.populateEquipmentIssues === 'function') window.populateEquipmentIssues();
         });
         on('btn-tracking-report-edit-done', () => finishReportEdit(false)); // [추가] 수정완료
@@ -1414,11 +1509,11 @@
                 notice: w.nextPlanDate ? '※ 예정된 추가작업이 남아 있어 해당 작업이 완료될 때까지 진행중으로 표시됩니다.' : ''
             });
             if (!done) { closeWorkBtn.disabled = false; return; }
-            render();
+            refreshList();
             if (typeof window.populateEquipmentIssues === 'function') window.populateEquipmentIssues();
             // 최신 상태(체크 해제, 최종 확인 상황)로 레포트 창 다시 표시
-            const fresh = typeof window.collectTrackingWorks === 'function'
-                ? window.collectTrackingWorks().find(x => x.kind === 'log' && x.site === w.site &&
+            const fresh = typeof window.collectTrackingWorksFor === 'function'
+                ? window.collectTrackingWorksFor(w.site, w.equipKey).find(x => x.kind === 'log' && x.site === w.site &&
                     x.equipKey === w.equipKey && String(x.familyId) === String(w.familyId))
                 : null;
             openReportModal(fresh || Object.assign({}, w, { isFlagged: false }), disp, 'edit');
@@ -1433,7 +1528,7 @@
         if (window.isDataLoaded) loadReports(); // DataLoaded 가 이미 지나간 경우 대비
     });
 
-    window.renderTrackingPage = render;
+    window.renderTrackingPage = refreshList; // [수정] 다른 곳에서 상태를 바꾼 뒤 호출 → 목록 다시 받기
 
     // 추가 작업 내역 모달 연동: 레포트 존재 여부 / 레포트 창 열기
     window.trackingReportBridge = {
@@ -1449,24 +1544,31 @@
         },
         // [수정] mode: 'edit'(레포트) / 'register'(Tracking 등록 - 레포트 작성 후 저장하면 Tracking 시작)
         open(site, equipKey, familyId, mode = 'edit', onSaved = null) {
-            if (typeof window.collectTrackingWorks !== 'function') return false;
-            const w = window.collectTrackingWorks().find(x => x.kind === 'log' && x.site === site &&
-                x.equipKey === equipKey && String(x.familyId) === String(familyId));
-            if (!w) { alert('해당 작업을 찾을 수 없습니다.'); return false; }
-            const models = JSON.parse(localStorage.getItem('equipment_models')) || [];
-            // 이미 Tracking 중이면 등록 대신 레포트 창
-            if (mode === 'register' && !w.isFlagged && getReport(w)) {
-                // [추가] 레포트가 이미 있으면 새로 쓰지 않고 재등록 (기존 레포트 유지)
-                if (!confirm('이미 작성된 레포트가 있습니다. 이 레포트로 Tracking을 다시 시작하시겠습니까?')) return false;
-                window.setTrackingFlag(site, equipKey, familyId, true).then(ok => {
-                    if (!ok) { alert('Tracking 등록에 실패했습니다. 다시 시도해주세요.'); return; }
-                    render();
-                    if (typeof onSaved === 'function') onSaved(getReport(w), true);
-                });
-                return true;
-            }
-            const m = (mode === 'register' && !w.isFlagged) ? 'register' : 'edit';
-            openReportModal(w, equipDisplay(site, equipKey, models), m, onSaved);
+            if (typeof window.collectTrackingWorksFor !== 'function') return false;
+            (async () => {
+                // [수정] 그 장비 데이터만 서버에서 받아 최신 상태로 계산 (실패하면 브라우저에 저장된 데이터 사용)
+                const r = typeof window.loadEquipmentDetail === 'function'
+                    ? await window.loadEquipmentDetail(equipIdOf({ site, equipKey })) : null;
+                const s2 = r ? r.site : site;
+                const k2 = r ? r.equipKey : equipKey;
+                const w = window.collectTrackingWorksFor(s2, k2).find(x => x.kind === 'log' && String(x.familyId) === String(familyId));
+                if (!w) { alert('해당 작업을 찾을 수 없습니다.'); return; }
+                if (r) w.equipId = r.equipId;
+                const models = JSON.parse(localStorage.getItem('equipment_models')) || [];
+                // 이미 Tracking 중이면 등록 대신 레포트 창
+                if (mode === 'register' && !w.isFlagged && getReport(w)) {
+                    // [추가] 레포트가 이미 있으면 새로 쓰지 않고 재등록 (기존 레포트 유지)
+                    if (!confirm('이미 작성된 레포트가 있습니다. 이 레포트로 Tracking을 다시 시작하시겠습니까?')) return;
+                    window.setTrackingFlag(s2, k2, familyId, true).then(ok => {
+                        if (!ok) { alert('Tracking 등록에 실패했습니다. 다시 시도해주세요.'); return; }
+                        refreshList();
+                        if (typeof onSaved === 'function') onSaved(getReport(w), true);
+                    });
+                    return;
+                }
+                const m = (mode === 'register' && !w.isFlagged) ? 'register' : 'edit';
+                openReportModal(w, equipDisplay(s2, k2, models), m, onSaved);
+            })();
             return true;
         }
     };
@@ -1489,7 +1591,9 @@
         };
         bind('tracking-site-filter', 'change', el => { state.site = el.value; });
         bind('tracking-type-filter', 'change', el => { state.type = el.value; });
-        bind('tracking-period-filter', 'change', el => { state.period = Number(el.value) || 0; });
+        // [수정] 기간은 서버에서 적용 → 바꾸면 목록 다시 받기
+        const periodEl = document.getElementById('tracking-period-filter');
+        if (periodEl) periodEl.addEventListener('change', () => { state.period = Number(periodEl.value) || 0; loadWorks(); });
         bind('tracking-age-filter', 'change', el => { state.age = el.value; });
         bind('tracking-search-input', 'input', el => { state.keyword = el.value.trim().toLowerCase(); });
 
@@ -1500,14 +1604,16 @@
             set('tracking-search-input', '');
             set('tracking-period-filter', '30');
             set('tracking-age-filter', '');
-            render();
+            loadWorks(); // [수정] 기간이 바뀔 수 있으므로 목록 다시 받기
         });
 
+        loadWorks(); // [추가] Tracking 목록 (서버 전용 목록)
         if (window.isDataLoaded) scheduleRender();
     });
 
     // 서버 데이터 동기화 완료 시 갱신 (로그인 직후 포함 - 레포트도 다시 로드)
     window.addEventListener('DataLoaded', () => {
+        if (!worksReady) loadWorks(); // [추가] 로그인 직후 등 아직 목록을 못 받은 경우
         scheduleRender();
         loadReports();
     });
@@ -1522,7 +1628,7 @@
             });
             if (!anyOpen) {
                 clearTimeout(timer);
-                timer = setTimeout(scheduleRender, 200);
+                timer = setTimeout(refreshList, 200); // [수정] 저장·수정 반영된 목록 다시 받기
             }
         });
         ['extra-work-history-modal', 'event-detail-modal'].forEach(id => {

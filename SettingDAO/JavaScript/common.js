@@ -901,6 +901,11 @@ document.addEventListener('DOMContentLoaded', () => {
         window.hideLoading(true);
     }
 
+    // [추가] Tracking 화면: 전체 데이터(/api/data)는 받지 않음
+    //  - 목록은 /api/tracking/works, 항목·레포트를 열 때 그 장비만 /api/equipment/detail
+    //  - 브라우저에 저장된 데이터가 하나도 없을 때(처음 접속 등)만 기존처럼 전체 데이터 수신
+    if (/^\/tracking(\.html)?\/?$/.test(window.location.pathname) && localStorage.getItem('device_data')) return;
+
     // 2. 서버 데이터 비동기 로드 (백그라운드 동기화)
     fetchServerData();
 });
@@ -937,11 +942,15 @@ function fetchServerData(callback) {
             Object.keys(data).forEach(key => {
                 localStorage.setItem(key, JSON.stringify(data[key]));
             });
+            // [추가] 최근 기간 이력으로 다시 채워졌으므로 따로 받아 합친 기간 기록 초기화
+            window.__logRanges = [];
+            window.__historyFailed = new Set();
             // [수정] 전역 변수 갱신 (초기 로드 시 데이터 누락 방지)
             storageData = JSON.parse(localStorage.getItem('device_data')) || {};
 
             // [중요] 데이터 로드 완료 상태로 변경 (이제부터 saveAllToServer 작동 허용)
             window.isDataLoaded = true;
+            window.serverDataLoaded = true; // [추가] 캐시가 아닌 서버 최신 데이터 수신 완료 (Tracking 목록 1회 표시용)
 
             // [추가] 데이터 갱신 후 UI 리프레시 (화면 깜빡임 없이 데이터만 최신화)
             refreshAppViews();
@@ -980,6 +989,7 @@ function fetchServerData(callback) {
             console.error('Failed to load data from server:', err);
             // 실패해도 이미 로컬 데이터로 초기화되었으므로 추가 조치 불필요
             window.isDataLoaded = true;
+            window.serverDataLoaded = true; // [추가] 서버 실패 시에는 로컬 데이터로 표시
             window.dispatchEvent(new Event('DataLoaded'));
             window.hideLoading(true);
             if (callback) callback();
@@ -4642,6 +4652,11 @@ function openNextScheduleModal(options) {
 // opts.hideMove: '이동' 버튼 숨김 (Tracking 페이지 / HOME 장기 Down 설비 리스트에서 열 때)
 window.openExtraWorkHistoryModal = function (site, equip, originalLogId, opts = {}) {
     if (typeof window.checkSessionValid === 'function' && !window.checkSessionValid()) return;
+    // [추가] 최근 기간 밖 이력일 수 있으므로 그 장비 전체 이력을 먼저 받음
+    if (typeof window.isEquipHistoryComplete === 'function' && !window.isEquipHistoryComplete(site, equip)) {
+        window.ensureEquipmentHistory(site, equip).then(() => window.openExtraWorkHistoryModal(site, equip, originalLogId, opts));
+        return;
+    }
     const modal = document.getElementById('extra-work-history-modal');
     const tbody = document.getElementById('extra-work-history-body');
     const pathEl = document.getElementById('extra-work-history-path');
@@ -7040,12 +7055,32 @@ window.collectTrackingWorks = function () {
     const deviceData = JSON.parse(localStorage.getItem('device_data')) || {};
     const base = (typeof storageData !== 'undefined' && storageData && Object.keys(storageData).length > 0) ? storageData : deviceData;
     const dataMap = base.equipments ? base.equipments : base;
-    const today = _trackingToday();
     const works = [];
 
     Object.keys(dataMap || {}).forEach(site => {
         if (!Array.isArray(dataMap[site])) return;
         dataMap[site].forEach(equipKey => {
+            works.push(...window.collectTrackingWorksFor(site, equipKey));
+        });
+    });
+
+    const S = window.TRACKING_STATUS;
+    works.sort((a, b) => {
+        if (a.status !== b.status) return S[a.status].order - S[b.status].order;
+        if (a.status === 'progress' || a.status === 'overdue') return b.days - a.days;
+        if (a.status === 'planned') return a.baseDate.localeCompare(b.baseDate);
+        return (b.lastWorkDate || '').localeCompare(a.lastWorkDate || '');
+    });
+    return works;
+};
+
+// [추가] 장비 1대의 작업 목록 (collectTrackingWorks 와 같은 기준, 정렬 안 함)
+//  - Tracking 화면에서 항목·레포트를 열 때 그 장비 데이터만 받아 계산하는 데 사용
+window.collectTrackingWorksFor = function (site, equipKey) {
+    const today = _trackingToday();
+    const works = [];
+    {
+        {
             const details = JSON.parse(localStorage.getItem(`details_${site}_${equipKey}`)) || {};
             const logs = Array.isArray(details.logs) ? details.logs : [];
             const maints = (Array.isArray(details.maint) ? details.maint : []).filter(m => m.scheduledDate);
@@ -7122,18 +7157,152 @@ window.collectTrackingWorks = function () {
                     lastContentSummary: ''
                 });
             });
-        });
-    });
-
-    const S = window.TRACKING_STATUS;
-    works.sort((a, b) => {
-        if (a.status !== b.status) return S[a.status].order - S[b.status].order;
-        if (a.status === 'progress' || a.status === 'overdue') return b.days - a.days;
-        if (a.status === 'planned') return a.baseDate.localeCompare(b.baseDate);
-        return (b.lastWorkDate || '').localeCompare(a.lastWorkDate || '');
-    });
+        }
+    }
     return works;
 };
+
+// [추가] 장비 1대 데이터만 서버에서 받아 브라우저 저장소에 반영 (/api/data 의 해당 장비 부분과 같은 형식)
+//  - Tracking 화면은 전체 데이터를 받지 않으므로, 항목·레포트를 열 때 이 함수로 그 장비만 최신화
+//  - 반환: { site, equipKey, equipId } (실패 시 null)
+window.loadEquipmentDetail = async function (equipId) {
+    if (!equipId) return null;
+    try {
+        const res = await fetch(`/api/equipment/detail?id=${encodeURIComponent(equipId)}`, { headers: { 'X-CSRFToken': getCookie('csrf_token') } });
+        const d = await res.json().catch(() => ({}));
+        if (!res.ok || d.status !== 'success' || !d.equipKey) return null;
+        localStorage.setItem(d.detailKey, JSON.stringify(Object.assign({}, d.detail || {}, { _historyFull: true }))); // [추가] 전체 이력 표시
+        // 장비 목록(device_data)·장비 ID 매핑·사업장 정보에도 반영 (getEquipmentDbId 등에서 사용)
+        const dev = JSON.parse(localStorage.getItem('device_data')) || {};
+        if (!Array.isArray(dev[d.site])) dev[d.site] = [];
+        if (!dev[d.site].includes(d.equipKey)) dev[d.site].push(d.equipKey);
+        localStorage.setItem('device_data', JSON.stringify(dev));
+        if (typeof storageData !== 'undefined' && storageData && !storageData.equipments) {
+            if (!Array.isArray(storageData[d.site])) storageData[d.site] = [];
+            if (!storageData[d.site].includes(d.equipKey)) storageData[d.site].push(d.equipKey);
+        }
+        const idMap = JSON.parse(localStorage.getItem('equip_id_map') || '{}');
+        idMap[`${d.site}::${d.equipKey}`] = d.equipId;
+        localStorage.setItem('equip_id_map', JSON.stringify(idMap));
+        if (d.siteMeta) localStorage.setItem(`site_meta_${d.site}`, JSON.stringify(d.siteMeta));
+        if (d.setupData) {
+            const setup = JSON.parse(localStorage.getItem('setup_data')) || {};
+            setup[d.equipId] = d.setupData;
+            localStorage.setItem('setup_data', JSON.stringify(setup));
+        }
+        return { site: d.site, equipKey: d.equipKey, equipId: d.equipId };
+    } catch (e) {
+        console.error('loadEquipmentDetail error:', e);
+        return null;
+    }
+};
+
+/* ==========================================================================
+   [추가] 작업 이력 기간 제한 대응
+   - 전체 데이터(/api/data)에는 최근 기간(logs_since 이후)의 작업 이력만 들어 있음
+   - 그보다 오래된 이력이 필요한 화면은 아래 함수로 필요한 만큼만 서버에서 받아 합침
+     · ensureLogsRange(from, to)        : 기간별 (캘린더·운영 통계·SORT 검색·운영 통합 관리)
+     · ensureEquipmentHistory(site, eq) : 장비 1대 전체 (장비 작업 이력·작업 상세·추가 작업 내역)
+   ========================================================================== */
+window.__logRanges = [];            // 이 페이지에서 받아 합친 기간 [{ from, to }]
+window.__historyFailed = new Set(); // 장비 전체 이력 받기 실패 (같은 페이지에서 반복 요청 방지)
+const __logRangeInflight = new Map();
+const __historyInflight = new Map();
+
+window.getLogsSince = function () {
+    try { return JSON.parse(localStorage.getItem('logs_since')) || ''; } catch (e) { return ''; }
+};
+
+function __dayBefore(dateStr) {
+    const m = String(dateStr || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (!m) return '';
+    const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]) - 1);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+// from~to 기간의 작업 이력이 이미 브라우저에 있는지 (from 이 '' 이면 처음부터)
+window.isLogsRangeReady = function (from, to) {
+    const since = window.getLogsSince();
+    if (!since) return true;                       // 기간 제한 없음 (전체 이력 보유)
+    from = String(from || '').slice(0, 10);
+    if (from && from >= since) return true;        // 전체 데이터 안의 기간
+    const needTo = (to && String(to).slice(0, 10) < since) ? String(to).slice(0, 10) : __dayBefore(since);
+    if (needTo && from && needTo < from) return true;
+    return window.__logRanges.some(r => (r.from || '') <= from && r.to >= needTo);
+};
+
+// 필요한 기간의 오래된 이력만 받아 브라우저 저장소의 장비별 이력에 합침 → Promise<boolean>
+window.ensureLogsRange = function (from, to) {
+    if (window.isLogsRangeReady(from, to)) return Promise.resolve(true);
+    const since = window.getLogsSince();
+    const f = String(from || '').slice(0, 10);
+    const t = (to && String(to).slice(0, 10) < since) ? String(to).slice(0, 10) : __dayBefore(since);
+    const reqKey = `${f}|${t}`;
+    if (__logRangeInflight.has(reqKey)) return __logRangeInflight.get(reqKey);
+    if (typeof window.showLoading === 'function') window.showLoading('이전 작업 이력을 불러오는 중입니다...');
+    const p = fetch(`/api/logs/range?from=${encodeURIComponent(f)}&to=${encodeURIComponent(t)}`, { headers: { 'X-CSRFToken': getCookie('csrf_token') } })
+        .then(res => res.json())
+        .then(d => {
+            if (d.status !== 'success') throw new Error(d.message || '이력 조회 실패');
+            Object.keys(d.items || {}).forEach(key => {
+                const detail = JSON.parse(localStorage.getItem(key) || 'null');
+                if (!detail) return;
+                if (!Array.isArray(detail.logs)) detail.logs = [];
+                const have = new Set(detail.logs.map(l => String(l.id)));
+                let added = 0;
+                (d.items[key] || []).forEach(l => {
+                    if (!have.has(String(l.id))) { detail.logs.push(l); have.add(String(l.id)); added++; }
+                });
+                if (added) localStorage.setItem(key, JSON.stringify(detail));
+            });
+            window.__logRanges.push({ from: f, to: t });
+            return true;
+        })
+        .catch(err => {
+            console.error('ensureLogsRange error:', err);
+            alert('이전 작업 이력을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.');
+            return false;
+        })
+        .finally(() => {
+            __logRangeInflight.delete(reqKey);
+            if (typeof window.hideLoading === 'function') window.hideLoading();
+        });
+    __logRangeInflight.set(reqKey, p);
+    return p;
+};
+
+// 장비 1대의 전체 이력이 브라우저에 있는지
+window.isEquipHistoryComplete = function (site, equip) {
+    if (!site || !equip || !window.getLogsSince()) return true;
+    const key = `details_${site}_${equip}`;
+    if (window.__historyFailed.has(key)) return true; // 실패한 장비는 있는 이력으로 표시 (반복 요청 방지)
+    try {
+        const d = JSON.parse(localStorage.getItem(key) || 'null');
+        return !d || d._historyFull === true;
+    } catch (e) { return true; }
+};
+
+// 장비 1대 전체 이력 받기 → Promise<boolean> (새로 받았으면 true)
+window.ensureEquipmentHistory = function (site, equip) {
+    if (window.isEquipHistoryComplete(site, equip)) return Promise.resolve(false);
+    const key = `details_${site}_${equip}`;
+    if (__historyInflight.has(key)) return __historyInflight.get(key);
+    const eid = typeof window.getEquipmentDbId === 'function' ? window.getEquipmentDbId(site, equip) : `${site}::${equip}`;
+    if (typeof window.showLoading === 'function') window.showLoading('작업 이력을 불러오는 중입니다...');
+    const p = window.loadEquipmentDetail(eid)
+        .then(r => {
+            // 실패했거나 받은 장비 키가 화면의 키와 다르면 반복 요청하지 않도록 표시
+            if (!r || !window.isEquipHistoryComplete(site, equip)) window.__historyFailed.add(key);
+            return !!r;
+        })
+        .finally(() => {
+            __historyInflight.delete(key);
+            if (typeof window.hideLoading === 'function') window.hideLoading();
+        });
+    __historyInflight.set(key, p);
+    return p;
+};
+
 
 // 진행중(정상화 미완료) 작업만 (Home 카드용, 경과일 내림차순)
 window.collectTrackingItems = function () {

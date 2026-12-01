@@ -664,6 +664,12 @@ async function renderIntegMaintStats(mainData) {
         targetEnd = new Date(y, m, 0, 23, 59, 59);
     }
 
+    // [추가] 고른 기간이 최근 기간 밖이면 그 기간 이력을 먼저 받음
+    if (targetStart && targetEnd && typeof window.ensureLogsRange === 'function') {
+        const fmt = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+        if (!window.isLogsRangeReady(fmt(targetStart), fmt(targetEnd))) await window.ensureLogsRange(fmt(targetStart), fmt(targetEnd));
+    }
+
     // [추가] 해당 월(기간)의 평일(월~금) 일수 계산
     let workingDays = 0;
     if (targetStart && targetEnd) {

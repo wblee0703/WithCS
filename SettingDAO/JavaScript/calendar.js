@@ -8,6 +8,20 @@ var currentSearchFilters = { site: '', equip: '' };
 let currentScheduleTarget = null;
 let expandedViewId = null;
 
+// [추가] 처음 보여줄 달 (왼쪽 달력)
+//  - 웹에서 2달을 나란히 볼 때: 이번 달 2주차 금요일까지는 왼쪽 지난달 · 오른쪽 이번 달 (지난달 작업 확인용)
+//  - 그 이후, 모바일(1달 보기), 한 달 확대 보기: 왼쪽 이번 달
+//  - 달력은 일요일 시작, 2주차 = 1일이 있는 주의 다음 주
+function getDefaultCalendarStart() {
+    const now = new Date();
+    const thisMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+    const twoMonthView = !window.matchMedia('(max-width: 950px)').matches && expandedViewId === null;
+    if (!twoMonthView) return thisMonth;
+    const secondWeekFriday = 1 + (7 - thisMonth.getDay()) + 5;
+    return now.getDate() <= secondWeekFriday ? new Date(now.getFullYear(), now.getMonth() - 1, 1) : thisMonth;
+}
+calendarDate = getDefaultCalendarStart();
+
 // [추가] 필터 사업장 매칭 헬퍼 함수
 window.isSiteMatched = function (eventSite, filterSite) {
     if (!filterSite) return true;
@@ -334,19 +348,27 @@ function toggleCalendarExpand(viewId) {
 }
 
 function goToTodayMonth() {
-    const now = new Date();
-    calendarDate = new Date(now.getFullYear(), now.getMonth(), 1); // [수정] 1일로 설정
-
     // [수정] 1개월 보기 상태에서 2번째 달(Next Month)을 보고 있었다면,
     // Today 클릭 시 현재 월이 보이는 1번 뷰로 전환하여 밀림 현상 방지
     if (expandedViewId === 2) {
         toggleCalendarExpand(1);
     }
+    // [수정] 처음 화면과 같은 기준 (웹 2달 보기: 2주차 금요일까지 지난달 · 이번 달)
+    calendarDate = getDefaultCalendarStart();
 
     renderCalendar(); // 렌더링 (오늘이 포함된 달이 왼쪽(Month 1)에 오게 됨)
 }
 
 function renderCalendar() {
+    // [추가] 보이는 두 달(앞뒤 1주 포함)이 최근 기간 밖이면 그 기간 이력을 받아 다시 그림
+    if (typeof window.isLogsRangeReady === 'function') {
+        const fmt = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+        const rFrom = fmt(new Date(calendarDate.getFullYear(), calendarDate.getMonth(), -6));
+        const rTo = fmt(new Date(calendarDate.getFullYear(), calendarDate.getMonth() + 2, 7));
+        if (!window.isLogsRangeReady(rFrom, rTo)) {
+            window.ensureLogsRange(rFrom, rTo).then(ok => { if (ok) renderCalendar(); });
+        }
+    }
     // 검색 및 필터 정보 표시 (제목 아래)
     const targetInfoEl = document.getElementById('calendar-target-info');
     const searchInput = document.getElementById('calendar-search');

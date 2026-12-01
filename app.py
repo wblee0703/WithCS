@@ -133,6 +133,26 @@ def add_no_cache_header(response):
         pass
     return response
 
+@app.after_request
+def gzip_large_json(response):
+    """[추가] 큰 JSON 응답 gzip 압축 (전체 데이터 /api/data 등 전송량 감소, 브라우저가 자동으로 풀어서 사용)"""
+    try:
+        if (response.status_code != 200 or response.direct_passthrough
+                or response.mimetype != 'application/json'
+                or 'Content-Encoding' in response.headers
+                or 'gzip' not in (request.headers.get('Accept-Encoding') or '').lower()):
+            return response
+        body = response.get_data()
+        if len(body) < 4096:  # 작은 응답은 그대로
+            return response
+        import gzip
+        response.set_data(gzip.compress(body, compresslevel=5))
+        response.headers['Content-Encoding'] = 'gzip'
+        response.vary.add('Accept-Encoding')
+    except Exception as e:
+        app.logger.error(f"[gzip] 응답 압축 실패: {e}")
+    return response
+
 # [추가] JSON 데이터 저장 및 응답 시 키(Key)가 알파벳순으로 자동 정렬되는 것을 방지
 app.config['JSON_SORT_KEYS'] = False
 if hasattr(app, 'json'): app.json.sort_keys = False
@@ -1250,6 +1270,220 @@ def parse_part_item_string(raw_str):
 # ------------------------------------------------------------------------------
 # 4. 핵심 로직: 데이터 로딩 (Core Logic: Data Loading)
 # ------------------------------------------------------------------------------
+def log_history_cutoff():
+    """[추가] 전체 데이터(/api/data)에 넣을 작업 이력 시작일 (YYYY-MM-DD, KST). LOG_HISTORY_DAYS=0 이면 '' (전체)"""
+    try:
+        days = int(os.environ.get('LOG_HISTORY_DAYS', '365') or 0)
+    except ValueError:
+        days = 365
+    if days <= 0:
+        return ''
+    return ((datetime.now(timezone.utc) + timedelta(hours=9)).date() - timedelta(days=days)).strftime('%Y-%m-%d')
+
+
+_LOG_DATE_RE = re.compile(r'^\d{4}-\d{2}-\d{2}')
+
+
+def _log_family_map(done_logs):
+    """[추가] 수행된 작업의 묶음(최초 작업 + 추가작업) - common.js collectTrackingWorks 와 같은 기준"""
+    ids = {str(l.id) for l in done_logs}
+    fam = {}
+    for l in done_logs:
+        fid = str(l.original_log_id or l.id)
+        if fid not in ids:
+            fid = str(l.id)  # 원본이 없는 추가작업은 독립 처리
+        fam.setdefault(fid, []).append(l)
+    return fam
+
+
+def _filter_recent_logs(eq_logs, cutoff):
+    """[추가] 장비 1대의 작업 이력 중 기간 안의 것만 (작업 묶음 단위로 유지)
+    - 예정 작업(작업예정)은 모두 유지
+    - 묶음 중 하나라도 기간 안 / 날짜 형식이 아님 / Tracking 체크 / 남은 예정 작업이 있으면 묶음 전체 유지
+    - 장비의 가장 최근 작업 묶음은 기간과 관계없이 유지 (직전 작업 표시용)"""
+    plans = [l for l in eq_logs if (l.status or '') == '작업예정']
+    done = [l for l in eq_logs if (l.status or '조치완료') != '작업예정']
+    if not done:
+        return eq_logs
+    plan_refs = {str(p.original_log_id) for p in plans if p.original_log_id}
+    latest = max(done, key=lambda x: (x.date or '') if _LOG_DATE_RE.match(x.date or '') else '')
+    keep = []
+    for fid, members in _log_family_map(done).items():
+        if (fid in plan_refs or latest in members
+                or any(bool(m.is_issue_shared) for m in members)
+                or any((not _LOG_DATE_RE.match(m.date or '')) or (m.date or '') >= cutoff for m in members)):
+            keep.extend(members)
+    keep_ids = {id(x) for x in keep}
+    return [l for l in eq_logs if id(l) in keep_ids or (l.status or '') == '작업예정']
+
+
+def _build_equipment_entries(eq, log_items, setup_details, setup_logs, item_logs):
+    """[추가] 장비 1대분 프론트 데이터 조립 (load_data 와 장비 1대 조회 API 공용)
+    반환: (data 조각 {details_..., equip_id_map, setup_data}, device_data 조각 {사업장: [장비키]})"""
+    data = {'equip_id_map': {}, 'setup_data': {}}
+    device_data = {}
+    cust_equip_name = eq.cust_equip_name or ""
+
+    site_prefix = f"{eq.site_name}::"
+    eq_name_serial = eq.id[len(site_prefix):] if str(eq.id).startswith(site_prefix) else eq.id
+    parts = eq_name_serial.split('::')
+    e_name = eq.name if eq.name else (parts[0] if len(parts) > 0 else "")
+    e_serial = eq.serial if eq.serial is not None else (parts[1] if len(parts) > 1 else "")
+
+    if e_name == "기타(ETC)":
+        eq_key = "기타(ETC)::::"
+    else:
+        eq_key = f"{e_name}::{e_serial}::{cust_equip_name}"
+
+    if eq.site_name not in device_data: device_data[eq.site_name] = []
+    if eq_key not in device_data[eq.site_name]:
+        device_data[eq.site_name].append(eq_key)
+
+    detail_key = f"details_{eq.site_name}_{eq_key}"
+    data[detail_key] = { "equipmentId": eq.id, "specialNote": eq.special_note, "maint": [], "logs": [], "setup": {} }
+    data['equip_id_map'][f"{eq.site_name}::{eq_key}"] = eq.id
+
+    # 장비 셋업(마스터) 정보
+    data[detail_key]["setup"] = {
+        "custEquipName": eq.cust_equip_name or "", "equipStatus": eq.equip_status or "", "deliveryDate": eq.delivery_date or "",
+        "projectNo": eq.project_no or "", "setupType": eq.setup_type or "",
+        "warrantyStart": eq.warranty_start or "", "warrantyPeriod": eq.warranty_period or "", "building": eq.building or "",
+        "floor": eq.floor or "", "detailLoc": eq.detail_loc or "", "manager": eq.manager or "", "contact": eq.contact or "",
+        "email": eq.email or "", "custManager": eq.cust_manager or "", "custContact": eq.cust_contact or "",
+        "custEmail": eq.cust_email or "", "model": eq.name or ""
+    }
+
+    # 유지관리(maint) 예정 및 이력(logs) 분류 매핑 (maint_log 단일 구조)
+    norm_eq_id = unicodedata.normalize('NFC', str(eq.id).strip())
+    eq_all_logs = log_items.get(norm_eq_id, []) or log_items.get(eq.id, [])
+    maint_list = [l for l in eq_all_logs if getattr(l, 'status', '') == '작업예정']
+
+    maint_list.sort(key=lambda x: (getattr(x, 'sort_order', 0) if getattr(x, 'sort_order', None) is not None else 0, getattr(x, '_unique_id', 0)))
+
+    maint_ids = set()
+    maint_code_specs = set()
+
+    eq_item_logs = item_logs.get(norm_eq_id, []) or item_logs.get(eq.id, [])
+    item_log_map = {str(il.id): il for il in eq_item_logs}
+    item_log_code_map = {(il.code or il.part or '').strip(): il for il in eq_item_logs if (il.code or il.part)}
+
+    for m in maint_list:
+        m_id = int(m.id) if str(m.id).isdigit() else m.id
+        m_id_str = str(m_id)
+        m_code = getattr(m, 'code', '') or m.content or ''
+        parsed_m = parse_part_item_string(m_code)
+        clean_c = parsed_m['clean_name'] if (parsed_m and parsed_m.get('clean_name')) else re.sub(r'\[.*?\]', '', m_code).replace('파트 이상 교체 -', '').replace('파트 이상 수리 -', '').strip()
+        m_spec = (parsed_m.get('part_detail') if parsed_m else '') or getattr(m, 'spec', '') or ''
+        if not m_spec:
+            il_match = item_log_map.get(m_id_str) or item_log_code_map.get(clean_c) or item_log_code_map.get(m_code.strip())
+            m_spec = il_match.part_detail if (il_match and il_match.part_detail) else ''
+
+        maint_ids.add(m_id_str)
+        maint_code_specs.add((m_code.strip(), m_spec.strip()))
+        if clean_c:
+            maint_code_specs.add((clean_c, m_spec.strip()))
+
+        data[detail_key]["maint"].append({
+            "id": m_id, "type": m.type, "detailType": m.detail_type,
+            "detailType2": getattr(m, 'detail_type2', ''), "detailType3": getattr(m, 'detail_type3', ''),
+            "code": m_code, "content": m.content, "spec": m_spec, "date": m.date, "scheduledDate": getattr(m, 'scheduled_date', m.date),
+            "period": int(m.period) if getattr(m, 'period', None) and str(m.period).isdigit() else getattr(m, 'period', ''),
+            "costType": m.cost_type, "worker": m.worker, "md": m.md, "itemCost": getattr(m, 'item_cost', ''), "memo": m.memo,
+            "symptom": m.symptom or '', "cause": m.cause or '', "action": m.action or '',
+            "sortOrder": getattr(m, 'sort_order', 0),
+            "updatedBy": getattr(m, 'updated_by', '') or '', "updatedAt": getattr(m, 'updated_at', '') or '',
+            "originalLogId": int(m.original_log_id) if m.original_log_id and str(m.original_log_id).isdigit() else m.original_log_id
+        })
+
+    # [요청 반영] item_log 테이블에 기록된 해당 장비의 유지관리 물품 리스트 무조건 equip_id 매칭하여 반영
+    eq_item_logs = item_logs.get(norm_eq_id, []) or item_logs.get(eq.id, [])
+    for il in eq_item_logs:
+        il_id = int(il.id) if str(il.id).isdigit() else il.id
+        il_code = (il.code or il.part or '').strip()
+        il_part_detail = (il.part_detail or '').strip()
+        il_cycle = int(il.cycle) if il.cycle and str(il.cycle).isdigit() else (il.cycle or '')
+
+        invalid_kws = ['내용 없음', '장비 점검', 'PM 점검', 'BM 점검', '파트 이상 교체', '파트 이상 수리', '용액 용자 이상', '파츠 이상 교체', '파츠 이상 수리', '물품 이상 교체', '물품 이상 수리', '단순 조치', '현장 이슈', 'PC 이상', '작업자 실수', '통신 이상', '프로그램 이상', '기타']
+        if not il_code or il_code in invalid_kws or (il.part and il.part in invalid_kws):
+            continue
+
+        # [유지관리 물품 100% 보장 반영] 이미 동일 ID로 maint_list에 존재하는 경우만 중복 추가 차단 (item_log 마스터 데이터는 무조건 100% data.maint 반영)
+        if str(il_id) in maint_ids:
+            continue
+
+        # item_log 유지관리 물품 항목은 scheduledDate가 빈 값('')인 물품 마스터로 data.maint에 보장 반영
+        data[detail_key]["maint"].append({
+            "id": il_id,
+            "type": '',
+            "detailType": 'Parts 교체',
+            "detailType2": '',
+            "detailType3": '',
+            "code": il_code,
+            "content": il_code,
+            "spec": il_part_detail,
+            "date": il.date or '',
+            "scheduledDate": '',
+            "period": il_cycle,
+            "costType": '유상',
+            "worker": '',
+            "md": '0',
+            "itemCost": '',
+            "memo": '',
+            "sortOrder": 999,
+            "originalLogId": None
+        })
+        maint_ids.add(str(il_id))
+
+    logs_list = [l for l in eq_all_logs if getattr(l, 'status', '조치완료') != '작업예정']
+    for l in logs_list:
+        data[detail_key]["logs"].append({
+            "id": int(l.id) if str(l.id).isdigit() else l.id, "date": l.date, "type": l.type,
+            "detailType": l.detail_type, "detailType2": l.detail_type2, "detailType3": getattr(l, 'detail_type3', ''), "content": l.content, "startTime": getattr(l, 'start_time', ''),
+            "endTime": getattr(l, 'end_time', ''),
+            "addWork": l.add_work, "costType": l.cost_type, "md": l.md, "worker": l.worker, "memo": l.memo,
+            "symptom": l.symptom or '', "cause": l.cause or '', "action": l.action or '',
+            "isIssueShared": l.is_issue_shared,
+            "updatedBy": getattr(l, 'updated_by', '') or '', "updatedAt": getattr(l, 'updated_at', '') or '',
+            "originalLogId": int(l.original_log_id) if l.original_log_id and str(l.original_log_id).isdigit() else l.original_log_id,
+            "addWorkLogId": int(l.add_work_log_id) if l.add_work_log_id and str(l.add_work_log_id).isdigit() else l.add_work_log_id
+        })
+
+    # 셋업 화면 상세/일지 (setup_data)
+    sd_list = setup_details.get(eq.id, [])
+    sl_list = setup_logs.get(eq.id, [])
+    if sd_list or sl_list:
+        data['setup_data'][eq.id] = {
+            "setupDetails": [{
+                "id": int(sd.id) if str(sd.id).isdigit() else sd.id,
+                "category": sd.category or '',
+                "subcategory": getattr(sd, 'subcategory', '') or '',
+                "content": sd.content or '',
+                "startDate": sd.start_date or '',
+                "date": sd.date or '',
+                "estDays": sd.est_days or '1',
+                "completed": sd.completed,
+                "execStartDate": sd.exec_start_date or '',
+                "delayReason": sd.delay_reason or '',
+                "excluded": bool(getattr(sd, 'excluded', False))
+            } for sd in sd_list],
+            "setupLogs": [{
+                "id": int(sl.id) if str(sl.id).isdigit() else sl.id,
+                "date": sl.date or '',
+                "category": getattr(sl, 'category', '') or '',
+                "subcategory": getattr(sl, 'subcategory', '') or '',
+                "worker": sl.worker or '',
+                "content": sl.content or '',
+                "company": sl.company or '위드텍',
+                "memo": sl.memo or '',
+                "specialNote": getattr(sl, 'special_note', '') or '',
+                "md": sl.md or '0',
+                "parts": sl.parts or '',
+                "subOptions": getattr(sl, 'sub_options', '') or ''
+            } for sl in sl_list]
+        }
+    return data, device_data
+
+
 def load_data():
     """
     [Phase 3: DB 100% 전환 완료]
@@ -1343,10 +1577,18 @@ def load_data():
     # N+1 쿼리 성능 저하 방지를 위한 전체 데이터 사전 로드 (Dictionary 매핑)
     maint_items = {}; log_items = {}; setup_details = {}; setup_logs = {}; item_logs = {}
     
-    for l in LogItem.query.all():
+    # [수정] 작업 사진(image_data)은 전체 데이터에 쓰지 않으므로 DB에서 읽지 않음 (로그인·첫 화면 로딩 속도)
+    from sqlalchemy.orm import defer as _defer
+    for l in LogItem.query.options(_defer(LogItem.image_data)).all():
         if l.equip_id:
             n_eid = unicodedata.normalize('NFC', str(l.equip_id).strip())
             log_items.setdefault(n_eid, []).append(l)
+    # [추가] 작업 이력 기간 제한 (LOG_HISTORY_DAYS, 기본 365일 / 0 = 전체)
+    #  - 그보다 오래된 이력은 화면에서 필요할 때 /api/logs/range, /api/equipment/detail 로 따로 받음
+    cutoff = log_history_cutoff()
+    data['logs_since'] = cutoff
+    if cutoff:
+        log_items = {k: _filter_recent_logs(v, cutoff) for k, v in log_items.items()}
     for sd in SetupDetail.query.all():
         if sd.equip_id:
             n_eid = unicodedata.normalize('NFC', str(sd.equip_id).strip())
@@ -1363,165 +1605,16 @@ def load_data():
     # 4. 장비 상세 데이터 (details_ 및 setup_data) 매핑
     equips = Equipment.query.all()
     for eq in equips:
-        cust_equip_name = eq.cust_equip_name or ""
-
-        site_prefix = f"{eq.site_name}::"
-        eq_name_serial = eq.id[len(site_prefix):] if str(eq.id).startswith(site_prefix) else eq.id
-        parts = eq_name_serial.split('::')
-        e_name = eq.name if eq.name else (parts[0] if len(parts) > 0 else "")
-        e_serial = eq.serial if eq.serial is not None else (parts[1] if len(parts) > 1 else "")
-
-        if e_name == "기타(ETC)":
-            eq_key = "기타(ETC)::::"
-        else:
-            eq_key = f"{e_name}::{e_serial}::{cust_equip_name}"
-
-        if eq.site_name not in device_data: device_data[eq.site_name] = []
-        if eq_key not in device_data[eq.site_name]:
-            device_data[eq.site_name].append(eq_key)
-
-        detail_key = f"details_{eq.site_name}_{eq_key}"
-        data[detail_key] = { "equipmentId": eq.id, "specialNote": eq.special_note, "maint": [], "logs": [], "setup": {} }
-        data['equip_id_map'][f"{eq.site_name}::{eq_key}"] = eq.id
-        
-        # 장비 셋업(마스터) 정보
-        data[detail_key]["setup"] = {
-            "custEquipName": eq.cust_equip_name or "", "equipStatus": eq.equip_status or "", "deliveryDate": eq.delivery_date or "",
-            "projectNo": eq.project_no or "", "setupType": eq.setup_type or "",
-            "warrantyStart": eq.warranty_start or "", "warrantyPeriod": eq.warranty_period or "", "building": eq.building or "",
-            "floor": eq.floor or "", "detailLoc": eq.detail_loc or "", "manager": eq.manager or "", "contact": eq.contact or "",
-            "email": eq.email or "", "custManager": eq.cust_manager or "", "custContact": eq.cust_contact or "",
-            "custEmail": eq.cust_email or "", "model": eq.name or ""
-        }
-
-        # 유지관리(maint) 예정 및 이력(logs) 분류 매핑 (maint_log 단일 구조)
-        norm_eq_id = unicodedata.normalize('NFC', str(eq.id).strip())
-        eq_all_logs = log_items.get(norm_eq_id, []) or log_items.get(eq.id, [])
-        maint_list = [l for l in eq_all_logs if getattr(l, 'status', '') == '작업예정']
-            
-        maint_list.sort(key=lambda x: (getattr(x, 'sort_order', 0) if getattr(x, 'sort_order', None) is not None else 0, getattr(x, '_unique_id', 0)))
-
-        maint_ids = set()
-        maint_code_specs = set()
-
-        eq_item_logs = item_logs.get(norm_eq_id, []) or item_logs.get(eq.id, [])
-        item_log_map = {str(il.id): il for il in eq_item_logs}
-        item_log_code_map = {(il.code or il.part or '').strip(): il for il in eq_item_logs if (il.code or il.part)}
-
-        for m in maint_list:
-            m_id = int(m.id) if str(m.id).isdigit() else m.id
-            m_id_str = str(m_id)
-            m_code = getattr(m, 'code', '') or m.content or ''
-            parsed_m = parse_part_item_string(m_code)
-            clean_c = parsed_m['clean_name'] if (parsed_m and parsed_m.get('clean_name')) else re.sub(r'\[.*?\]', '', m_code).replace('파트 이상 교체 -', '').replace('파트 이상 수리 -', '').strip()
-            m_spec = (parsed_m.get('part_detail') if parsed_m else '') or getattr(m, 'spec', '') or ''
-            if not m_spec:
-                il_match = item_log_map.get(m_id_str) or item_log_code_map.get(clean_c) or item_log_code_map.get(m_code.strip())
-                m_spec = il_match.part_detail if (il_match and il_match.part_detail) else ''
-
-            maint_ids.add(m_id_str)
-            maint_code_specs.add((m_code.strip(), m_spec.strip()))
-            if clean_c:
-                maint_code_specs.add((clean_c, m_spec.strip()))
-
-            data[detail_key]["maint"].append({
-                "id": m_id, "type": m.type, "detailType": m.detail_type,
-                "detailType2": getattr(m, 'detail_type2', ''), "detailType3": getattr(m, 'detail_type3', ''),
-                "code": m_code, "content": m.content, "spec": m_spec, "date": m.date, "scheduledDate": getattr(m, 'scheduled_date', m.date),
-                "period": int(m.period) if getattr(m, 'period', None) and str(m.period).isdigit() else getattr(m, 'period', ''),
-                "costType": m.cost_type, "worker": m.worker, "md": m.md, "itemCost": getattr(m, 'item_cost', ''), "memo": m.memo,
-                "symptom": m.symptom or '', "cause": m.cause or '', "action": m.action or '',
-                "sortOrder": getattr(m, 'sort_order', 0),
-                "updatedBy": getattr(m, 'updated_by', '') or '', "updatedAt": getattr(m, 'updated_at', '') or '',
-                "originalLogId": int(m.original_log_id) if m.original_log_id and str(m.original_log_id).isdigit() else m.original_log_id
-            })
-
-        # [요청 반영] item_log 테이블에 기록된 해당 장비의 유지관리 물품 리스트 무조건 equip_id 매칭하여 반영
-        eq_item_logs = item_logs.get(norm_eq_id, []) or item_logs.get(eq.id, [])
-        for il in eq_item_logs:
-            il_id = int(il.id) if str(il.id).isdigit() else il.id
-            il_code = (il.code or il.part or '').strip()
-            il_part_detail = (il.part_detail or '').strip()
-            il_cycle = int(il.cycle) if il.cycle and str(il.cycle).isdigit() else (il.cycle or '')
-
-            invalid_kws = ['내용 없음', '장비 점검', 'PM 점검', 'BM 점검', '파트 이상 교체', '파트 이상 수리', '용액 용자 이상', '파츠 이상 교체', '파츠 이상 수리', '물품 이상 교체', '물품 이상 수리', '단순 조치', '현장 이슈', 'PC 이상', '작업자 실수', '통신 이상', '프로그램 이상', '기타']
-            if not il_code or il_code in invalid_kws or (il.part and il.part in invalid_kws):
-                continue
-
-            # [유지관리 물품 100% 보장 반영] 이미 동일 ID로 maint_list에 존재하는 경우만 중복 추가 차단 (item_log 마스터 데이터는 무조건 100% data.maint 반영)
-            if str(il_id) in maint_ids:
-                continue
-
-            # item_log 유지관리 물품 항목은 scheduledDate가 빈 값('')인 물품 마스터로 data.maint에 보장 반영
-            data[detail_key]["maint"].append({
-                "id": il_id,
-                "type": '',
-                "detailType": 'Parts 교체',
-                "detailType2": '',
-                "detailType3": '',
-                "code": il_code,
-                "content": il_code,
-                "spec": il_part_detail,
-                "date": il.date or '',
-                "scheduledDate": '',
-                "period": il_cycle,
-                "costType": '유상',
-                "worker": '',
-                "md": '0',
-                "itemCost": '',
-                "memo": '',
-                "sortOrder": 999,
-                "originalLogId": None
-            })
-            maint_ids.add(str(il_id))
-            
-        logs_list = [l for l in eq_all_logs if getattr(l, 'status', '조치완료') != '작업예정']
-        for l in logs_list:
-            data[detail_key]["logs"].append({
-                "id": int(l.id) if str(l.id).isdigit() else l.id, "date": l.date, "type": l.type,
-                "detailType": l.detail_type, "detailType2": l.detail_type2, "detailType3": getattr(l, 'detail_type3', ''), "content": l.content, "startTime": getattr(l, 'start_time', ''),
-                "endTime": getattr(l, 'end_time', ''),
-                "addWork": l.add_work, "costType": l.cost_type, "md": l.md, "worker": l.worker, "memo": l.memo,
-                "symptom": l.symptom or '', "cause": l.cause or '', "action": l.action or '',
-                "isIssueShared": l.is_issue_shared,
-                "updatedBy": getattr(l, 'updated_by', '') or '', "updatedAt": getattr(l, 'updated_at', '') or '',
-                "originalLogId": int(l.original_log_id) if l.original_log_id and str(l.original_log_id).isdigit() else l.original_log_id,
-                "addWorkLogId": int(l.add_work_log_id) if l.add_work_log_id and str(l.add_work_log_id).isdigit() else l.add_work_log_id
-            })
-
-        # 셋업 화면 상세/일지 (setup_data)
-        sd_list = setup_details.get(eq.id, [])
-        sl_list = setup_logs.get(eq.id, [])
-        if sd_list or sl_list:
-            data['setup_data'][eq.id] = {
-                "setupDetails": [{
-                    "id": int(sd.id) if str(sd.id).isdigit() else sd.id,
-                    "category": sd.category or '',
-                    "subcategory": getattr(sd, 'subcategory', '') or '',
-                    "content": sd.content or '',
-                    "startDate": sd.start_date or '',
-                    "date": sd.date or '',
-                    "estDays": sd.est_days or '1',
-                    "completed": sd.completed,
-                    "execStartDate": sd.exec_start_date or '',
-                    "delayReason": sd.delay_reason or '',
-                    "excluded": bool(getattr(sd, 'excluded', False))
-                } for sd in sd_list],
-                "setupLogs": [{
-                    "id": int(sl.id) if str(sl.id).isdigit() else sl.id,
-                    "date": sl.date or '',
-                    "category": getattr(sl, 'category', '') or '',
-                    "subcategory": getattr(sl, 'subcategory', '') or '',
-                    "worker": sl.worker or '',
-                    "content": sl.content or '',
-                    "company": sl.company or '위드텍',
-                    "memo": sl.memo or '',
-                    "specialNote": getattr(sl, 'special_note', '') or '',
-                    "md": sl.md or '0',
-                    "parts": sl.parts or '',
-                    "subOptions": getattr(sl, 'sub_options', '') or ''
-                } for sl in sl_list]
-            }
+        # [수정] 장비 1대분 조립은 _build_equipment_entries 로 분리 (Tracking 등에서 장비 1대만 불러올 때 재사용)
+        part, dev = _build_equipment_entries(eq, log_items, setup_details, setup_logs, item_logs)
+        data['equip_id_map'].update(part.pop('equip_id_map'))
+        data['setup_data'].update(part.pop('setup_data'))
+        data.update(part)
+        for s_name, keys in dev.items():
+            device_data.setdefault(s_name, [])
+            for k in keys:
+                if k not in device_data[s_name]:
+                    device_data[s_name].append(k)
 
     return data
 
@@ -3343,6 +3436,223 @@ def get_tracking_reports():
     except Exception as e:
         app.logger.error(f"Failed to load tracking reports: {e}")
         return jsonify({"status": "fail", "message": "Tracking 레포트를 불러오지 못했습니다."}), 500
+
+def _tracking_workers(logs):
+    workers = []
+    for l in logs:
+        for w in re.split(r'[,/]', str(l.worker or '')):
+            w = w.strip()
+            if w and w not in workers:
+                workers.append(w)
+    return workers
+
+
+def _tracking_parse_date(v):
+    m = re.match(r'^(\d{4})-(\d{2})-(\d{2})', str(v or ''))
+    if not m:
+        return None
+    try:
+        return datetime(int(m.group(1)), int(m.group(2)), int(m.group(3))).date()
+    except ValueError:
+        return None
+
+
+def _tracking_days_between(a, b):
+    da, db_ = _tracking_parse_date(a), _tracking_parse_date(b)
+    if not da or not db_:
+        return 0
+    return (db_ - da).days
+
+
+@app.route('/api/tracking/works', methods=['GET'])
+@login_required
+def get_tracking_works():
+    """[추가] Tracking 목록 전용 (전체 데이터 /api/data 없이 목록만 가볍게)
+    - common.js collectTrackingWorks 와 같은 기준으로 수행된 작업 묶음(최초 작업 + 추가작업)을 계산
+    - days: 완료 작업은 최근 N일(마지막 작업일 기준)만, 진행중·Tracking 체크는 항상 포함 (0 = 전체)
+    - 이미지(image_data)는 읽지 않음"""
+    from sqlalchemy.orm import defer
+    try:
+        days_limit = max(0, int(request.args.get('days', 0) or 0))
+    except (TypeError, ValueError):
+        days_limit = 0
+    today = (datetime.now(timezone.utc) + timedelta(hours=9)).strftime('%Y-%m-%d')
+    try:
+        site_group_map = {s.name: (s.group or '기타사업장') for s in Site.query.all()}
+        abbr_map = {}
+        try:
+            abbr_map = {m.name: (m.abbr or m.name) for m in EquipmentModel.query.all()}
+        except Exception:
+            db.session.rollback()
+        logs_by_eq = {}
+        for l in LogItem.query.options(defer(LogItem.image_data)).all():
+            if l.equip_id:
+                logs_by_eq.setdefault(unicodedata.normalize('NFC', str(l.equip_id).strip()), []).append(l)
+
+        works = []
+        for eq in Equipment.query.all():
+            eq_logs = logs_by_eq.get(unicodedata.normalize('NFC', str(eq.id).strip()), [])
+            if not eq_logs:
+                continue
+            # 장비 키: load_data 와 동일 (사업장::장비키 → details_ 키)
+            site_prefix = f"{eq.site_name}::"
+            name_serial = eq.id[len(site_prefix):] if str(eq.id).startswith(site_prefix) else eq.id
+            parts = name_serial.split('::')
+            e_name = eq.name if eq.name else (parts[0] if parts else '')
+            e_serial = eq.serial if eq.serial is not None else (parts[1] if len(parts) > 1 else '')
+            eq_key = "기타(ETC)::::" if e_name == "기타(ETC)" else f"{e_name}::{e_serial}::{eq.cust_equip_name or ''}"
+
+            done_logs = [l for l in eq_logs if (l.status or '조치완료') != '작업예정']
+            plans = [l for l in eq_logs if (l.status or '') == '작업예정' and l.scheduled_date]  # 예정일 있는 예정 작업
+            log_ids = {str(l.id) for l in done_logs}
+            families = {}
+            for l in done_logs:
+                fid = str(l.original_log_id or l.id)
+                if fid not in log_ids:
+                    fid = str(l.id)  # 원본이 없는 추가작업은 독립 처리
+                families.setdefault(fid, []).append(l)
+
+            def num_id(x):
+                try:
+                    return int(x.id)
+                except (TypeError, ValueError):
+                    return 0
+
+            for fid, fam in families.items():
+                fam.sort(key=lambda x: (x.date or '', num_id(x)))
+                parent = next((x for x in fam if str(x.id) == fid), fam[0])
+                last = fam[-1]
+                pending = [p for p in plans if str(p.original_log_id or '') == fid]
+                next_plan = sorted([p.scheduled_date for p in pending])[0] if pending else ''
+                is_flagged = any(bool(x.is_issue_shared) for x in fam)
+                start = parent.date or fam[0].date or ''
+                status = 'progress' if (is_flagged or pending) else 'done'
+                if status == 'progress':
+                    days = max(0, _tracking_days_between(start, today))
+                else:
+                    days = max(0, _tracking_days_between(start, last.date or start))
+                filter_date = (last.date or start) if status == 'done' else start
+                # 기간: 완료 작업만 적용 (진행중·Tracking 체크는 항상)
+                if days_limit and status != 'progress' and not is_flagged:
+                    d = _tracking_parse_date(filter_date)
+                    if not d or (datetime.strptime(today, '%Y-%m-%d').date() - d).days > days_limit:
+                        continue
+
+                def brief(x):
+                    return {
+                        "id": int(x.id) if str(x.id).isdigit() else x.id, "date": x.date or '', "type": x.type or '',
+                        "detailType": x.detail_type or '', "detailType2": x.detail_type2 or '',
+                        "content": x.content or '', "memo": x.memo or '', "worker": x.worker or ''
+                    }
+                works.append({
+                    "kind": "log", "site": eq.site_name, "equipKey": eq_key, "equipId": eq.id,
+                    "siteGroup": site_group_map.get(eq.site_name, '기타사업장'),
+                    "modelAbbr": abbr_map.get(e_name, e_name),
+                    "familyId": int(parent.id) if str(parent.id).isdigit() else parent.id,
+                    "parentLog": brief(parent), "lastLog": brief(last),
+                    "status": status, "isFlagged": is_flagged,
+                    "progressReason": ('Tracking 체크' if is_flagged else '추가작업 예정') if status == 'progress' else '',
+                    "baseDate": start, "startDate": start, "lastWorkDate": last.date or '',
+                    "filterDate": filter_date, "workCount": len(fam), "nextPlanDate": next_plan,
+                    "workers": _tracking_workers(fam), "days": days
+                })
+        # 정렬: 진행중(경과일 많은 순) → 완료(마지막 작업일 최근 순)
+        prog = sorted([w for w in works if w['status'] == 'progress'], key=lambda w: -w['days'])
+        done = sorted([w for w in works if w['status'] != 'progress'], key=lambda w: w['lastWorkDate'] or '', reverse=True)
+        return jsonify({"status": "success", "today": today, "days": days_limit, "works": prog + done})
+    except Exception as e:
+        db.session.rollback()
+        app.logger.error(f"Failed to load tracking works: {e}", exc_info=True)
+        return jsonify({"status": "fail", "message": "Tracking 목록을 불러오지 못했습니다."}), 500
+
+
+@app.route('/api/equipment/detail', methods=['GET'])
+@login_required
+def get_equipment_detail():
+    """[추가] 장비 1대분 데이터 (/api/data 의 details_·setup_data·장비 키와 같은 형식)
+    - Tracking 화면에서 항목·레포트를 열 때 해당 장비만 불러오기용 (이미지 제외)"""
+    from sqlalchemy.orm import defer
+    eid = (request.args.get('id') or '').strip()
+    eq = db.session.get(Equipment, eid) if eid else None
+    if not eq:
+        return jsonify({"status": "fail", "message": "장비를 찾을 수 없습니다."}), 404
+    try:
+        ids = list({eq.id, unicodedata.normalize('NFC', str(eq.id).strip())})
+        n_eid = unicodedata.normalize('NFC', str(eq.id).strip())
+        log_items = {n_eid: LogItem.query.options(defer(LogItem.image_data)).filter(LogItem.equip_id.in_(ids)).all()}
+        setup_details = {n_eid: SetupDetail.query.filter(SetupDetail.equip_id.in_(ids)).all()}
+        setup_logs = {n_eid: SetupLog.query.filter(SetupLog.equip_id.in_(ids)).all()}
+        item_logs = {n_eid: ItemLog.query.filter(ItemLog.equip_id.in_(ids)).all()}
+        part, dev = _build_equipment_entries(eq, log_items, setup_details, setup_logs, item_logs)
+        eq_key = next(iter(dev.get(eq.site_name, [])), '')
+        detail_key = f"details_{eq.site_name}_{eq_key}"
+        site = db.session.get(Site, eq.site_name) if eq.site_name else None
+        try:
+            buildings = json.loads(site.buildings) if site and site.buildings else []
+        except Exception:
+            buildings = []
+        return jsonify({
+            "status": "success", "site": eq.site_name, "equipKey": eq_key, "equipId": eq.id,
+            "detailKey": detail_key, "detail": part.get(detail_key, {}),
+            "setupData": part.get('setup_data', {}).get(eq.id),
+            "siteMeta": {"buildings": buildings, "group": (site.group if site and site.group else '기타사업장')}
+        })
+    except Exception as e:
+        db.session.rollback()
+        app.logger.error(f"Failed to load equipment detail: {e}", exc_info=True)
+        return jsonify({"status": "fail", "message": "장비 정보를 불러오지 못했습니다."}), 500
+
+
+@app.route('/api/logs/range', methods=['GET'])
+@login_required
+def get_logs_range():
+    """[추가] 기간별 작업 이력 (전체 데이터에 없는 오래된 이력을 캘린더·통계·검색에서 필요할 때 받기)
+    - from / to: YYYY-MM-DD (to 포함). 기간 안 작업이 속한 작업 묶음(최초 작업 + 추가작업)은 통째로 포함
+    - 반환: items = { details_키: [작업 이력, /api/data 의 logs 와 같은 형식] } (이미지 제외)"""
+    from sqlalchemy.orm import defer
+    d_from = (request.args.get('from') or '').strip()[:10]
+    d_to = (request.args.get('to') or '').strip()[:10]
+    if (d_from and not _LOG_DATE_RE.match(d_from)) or (d_to and not _LOG_DATE_RE.match(d_to)):
+        return jsonify({"status": "fail", "message": "기간 형식이 올바르지 않습니다."}), 400
+    try:
+        q = db.session.query(LogItem.equip_id).filter(db.func.coalesce(LogItem.status, '') != '작업예정')
+        if d_from:
+            q = q.filter(LogItem.date >= d_from)
+        if d_to:
+            q = q.filter(LogItem.date <= d_to + '~')  # '~' 는 숫자·'-' 뒤 문자 → 같은 날짜의 시각 포함
+        raw_ids = [r[0] for r in q.distinct().all() if r[0]]
+        eq_ids = {unicodedata.normalize('NFC', str(x).strip()) for x in raw_ids}
+        items = {}
+        if eq_ids:
+            logs_by_eq = {}
+            for l in LogItem.query.options(defer(LogItem.image_data)).filter(LogItem.equip_id.in_(raw_ids)).all():
+                n_eid = unicodedata.normalize('NFC', str(l.equip_id).strip())
+                if n_eid in eq_ids and (l.status or '조치완료') != '작업예정':
+                    logs_by_eq.setdefault(n_eid, []).append(l)
+            for eq in Equipment.query.all():
+                n_eid = unicodedata.normalize('NFC', str(eq.id).strip())
+                eq_logs = logs_by_eq.get(n_eid)
+                if not eq_logs:
+                    continue
+                picked = []
+                for members in _log_family_map(eq_logs).values():
+                    if any((m.date or '')[:10] >= (d_from or '') and (not d_to or (m.date or '')[:10] <= d_to)
+                           for m in members if _LOG_DATE_RE.match(m.date or '')):
+                        picked.extend(members)
+                if not picked:
+                    continue
+                picked_ids = {id(x) for x in picked}
+                picked = [l for l in eq_logs if id(l) in picked_ids]  # 원래 순서 유지
+                part, dev = _build_equipment_entries(eq, {n_eid: picked}, {}, {}, {})
+                eq_key = next(iter(dev.get(eq.site_name, [])), '')
+                detail_key = f"details_{eq.site_name}_{eq_key}"
+                items[detail_key] = (part.get(detail_key) or {}).get('logs', [])
+        return jsonify({"status": "success", "from": d_from, "to": d_to, "items": items})
+    except Exception as e:
+        db.session.rollback()
+        app.logger.error(f"Failed to load logs range: {e}", exc_info=True)
+        return jsonify({"status": "fail", "message": "작업 이력을 불러오지 못했습니다."}), 500
+
 
 @app.route('/api/tracking/report', methods=['GET'])
 @login_required
@@ -6354,12 +6664,42 @@ def share_trouble():
 @app.route('/api/trouble/etc/list', methods=['GET'])
 @login_required
 def get_etc_issue_list():
-    rows = TroubleLog.query.filter(TroubleLog.category == 'etc').all()
+    # [수정] 목록 속도 개선: 첨부 이미지(image_data, 시트 안 images)는 DB에서 꺼내오지 않음
+    #  - 목록에는 이미지 유무만 필요 (이미지는 상세 정보 창에서 /api/trouble/images 로 따로 불러옴)
+    #  - MySQL: 시트 JSON 에서 images 를 DB 안에서 빼고 전달 / 그 외(SQLite 등)는 전체를 받아 파이썬에서 제거
+    from sqlalchemy.orm import defer
+    from sqlalchemy import case as sa_case
+    sheet_col = db.func.coalesce(TroubleLog.sheet_data, '')
+    has_img_col = sa_case(
+        (db.func.length(db.func.coalesce(TroubleLog.image_data, '')) > 0, 1),
+        (db.func.instr(sheet_col, 'data:image') > 0, 1),
+        else_=0)
+    base_q = TroubleLog.query.filter(TroubleLog.category == 'etc')
+    try:
+        if db_type == 'mysql':
+            light_sheet = sa_case((db.func.json_valid(sheet_col) == 1, db.func.json_remove(sheet_col, '$.images')), else_=sheet_col)
+        else:
+            light_sheet = sheet_col
+        rows_ex = db.session.query(TroubleLog, light_sheet, has_img_col) \
+            .options(defer(TroubleLog.image_data), defer(TroubleLog.sheet_data)) \
+            .filter(TroubleLog.category == 'etc').all()
+    except Exception as e:
+        db.session.rollback()
+        app.logger.error(f"[Trouble] 목록 경량 조회 실패, 전체 조회로 대체: {e}")
+        rows_ex = [(t, t.sheet_data or '', 1 if t.image_data else 0) for t in base_q.all()]
+    rows = [r[0] for r in rows_ex]
+    sheet_map = {}
+    for t, sheet_val, img_flag in rows_ex:
+        if isinstance(sheet_val, (bytes, bytearray)):
+            sheet_val = sheet_val.decode('utf-8', 'ignore')
+        sheet_map[t.id] = (sheet_val or '', bool(img_flag))
     site_group_map = {s.name: (s.group or '') for s in Site.query.all()}
+    # [수정] 연결된 장비의 사업장을 한 번에 조회 (행마다 장비를 따로 조회하면 목록이 느려짐)
+    eq_ids = list({t.equip_id for t in rows if t.equip_id})
+    eq_site = dict(db.session.query(Equipment.id, Equipment.site_name).filter(Equipment.id.in_(eq_ids)).all()) if eq_ids else {}
     result = []
     for t in rows:
-        sheet_raw = t.sheet_data or ''
-        has_image = bool(t.image_data)
+        sheet_raw, has_image = sheet_map.get(t.id, ('', False))
         try:
             sheet_obj = json.loads(sheet_raw) if sheet_raw else {}
             sheet_obj = sheet_obj if isinstance(sheet_obj, dict) else {}
@@ -6394,7 +6734,7 @@ def get_etc_issue_list():
             "edit_until_ms": int(getattr(t, 'edit_until', 0) or 0) if int(getattr(t, 'edit_until', 0) or 0) > int(time.time() * 1000) else 0,
             "edit_by": getattr(t, 'edit_by', '') or '',
             # [추가] 등록 장비의 사업장 구분 ([수정]/[완료] 권한 표시용), 직접입력은 ''
-            "site_group": (equip_site_group(t.equip_id, site_group_map) or '') if t.equip_id else '',
+            "site_group": ((site_group_map.get(eq_site[t.equip_id] or '') or '기타사업장') if t.equip_id in eq_site else '') if t.equip_id else '',
         })
     result.sort(key=lambda x: (x['occur_date'] or x['action_date'] or x['updated_at'] or ''), reverse=True)
     return jsonify({"status": "success", "data": result})

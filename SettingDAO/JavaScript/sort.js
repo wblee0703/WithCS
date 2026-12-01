@@ -1447,8 +1447,36 @@ function setupSortEvents() {
 // [4.2] 핵심 검색 로직: 선택된 필터 조건들을 매칭하여 결과 도출
 let isSortSearchRunning = false;
 
+// [추가] 검색 기간 (executeSortSearch 와 같은 기준) - 최근 기간 밖 이력을 미리 받기 위해 사용
+function getSortDateRange() {
+    const currentYear = new Date().getFullYear();
+    const periodType = document.getElementById('sort-period-type') ? document.getElementById('sort-period-type').value : 'custom';
+    const monthInput = document.getElementById('sort-month-input');
+    const yearInput = document.getElementById('sort-year-input');
+    if (periodType === 'month') {
+        const monthVal = (monthInput && monthInput.value) ? monthInput.value : `${currentYear}-${String(new Date().getMonth() + 1).padStart(2, '0')}`;
+        const [y, m] = monthVal.split('-').map(Number);
+        return { from: `${y}-${String(m).padStart(2, '0')}-01`, to: `${y}-${String(m).padStart(2, '0')}-${String(new Date(y, m, 0).getDate()).padStart(2, '0')}` };
+    }
+    if (periodType === 'year') {
+        const yearVal = (yearInput && yearInput.value) ? yearInput.value : currentYear.toString();
+        return { from: `${yearVal}-01-01`, to: `${yearVal}-12-31` };
+    }
+    const s = document.getElementById('sort-start-date');
+    const e = document.getElementById('sort-end-date');
+    return { from: s ? s.value : '', to: e ? e.value : '' };
+}
+
 function performSortSearch() {
     if (isSortSearchRunning) return;
+    // [추가] 검색 기간이 최근 기간 밖이면 그 기간 이력을 먼저 받음 (시작일이 비어 있으면 처음부터)
+    if (typeof window.isLogsRangeReady === 'function') {
+        const r = getSortDateRange();
+        if (!window.isLogsRangeReady(r.from, r.to)) {
+            window.ensureLogsRange(r.from, r.to).then(ok => { if (ok) performSortSearch(); });
+            return;
+        }
+    }
     isSortSearchRunning = true;
 
     if (typeof window.showLoading === 'function') {
@@ -4337,6 +4365,11 @@ function escapeHtml(text) {
 
 // [추가] 장비 작업 이력 팝업 모달 열기
 function openSortHistoryModal(site, equip) {
+    // [추가] 최근 기간 밖 이력도 보이도록 그 장비 전체 이력을 먼저 받음
+    if (typeof window.isEquipHistoryComplete === 'function' && !window.isEquipHistoryComplete(site, equip)) {
+        window.ensureEquipmentHistory(site, equip).then(() => openSortHistoryModal(site, equip));
+        return;
+    }
     const modal = document.getElementById('sort-history-modal');
     if (!modal) return;
 
