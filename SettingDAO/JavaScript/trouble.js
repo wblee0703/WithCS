@@ -322,7 +322,8 @@ function makeSearchableSelect(sel, placeholder) {
             list.innerHTML = items.map(o => `<li class="ss-item" data-value="${escapeHtml(o.value)}">${escapeHtml(o.textContent)}</li>`).join('')
                 + '<li class="ss-empty">검색 결과가 없습니다.</li>';
         } else {
-            list.innerHTML = items.map(o => `<li class="ss-item${o.value === sel.value ? ' selected' : ''}" data-value="${escapeHtml(o.value)}">${escapeHtml(o.textContent)}</li>`).join('');
+            // [추가] 줄임표시(…)로 잘린 항목은 마우스를 올리면 전체 이름 표시
+            list.innerHTML = items.map(o => `<li class="ss-item${o.value === sel.value ? ' selected' : ''}" data-value="${escapeHtml(o.value)}" title="${escapeHtml(o.textContent)}">${escapeHtml(o.textContent)}</li>`).join('');
         }
         const firstMatch = list.querySelector(kw ? '.ss-item:not([data-value="ALL"])' : '.ss-item.selected');
         list.querySelectorAll('.ss-item.active').forEach(li => li.classList.remove('active'));
@@ -1119,6 +1120,7 @@ function openTroubleModal(mode, id = null, source = null) {
     updateTroubleDeleteButton(); // [추가] 최종 관리자: 삭제 버튼
     resumeTroubleEditSession(); // [추가] 수정 중이던 Trouble이면 남은 시간 이어서
     updateTroubleRegisterButtons(); // [추가] 등록 / 저장 / 수정 / 완료 버튼
+    setTroubleDirty(false); // [추가] 방금 연 창은 저장할 내용 없음
 
     if (modal) {
         modal.style.display = 'flex';
@@ -1194,8 +1196,44 @@ function bindTroubleContentAndImage(data, excludeMemo = false) {
 function closeTroubleModal() {
     const modal = document.getElementById('trouble-detail-modal');
     if (modal) modal.style.display = 'none';
+    setTroubleDirty(false);
     stopTroubleEditSession(); // [수정] 창을 닫아도 수정 가능 시간 유지 (서버 기준, 다시 열면 이어서 수정)
 }
+
+/* --------------------------------------------------------------------------
+   [추가] 저장하지 않은 수정 내용 표시 → 뒤로가기로 닫을 때 저장 여부 확인 (common.js)
+   - 창을 열 때·저장에 성공하면 초기화, 직접 입력·선택·이미지 추가/삭제·작업 불러오기 시 표시
+   -------------------------------------------------------------------------- */
+function setTroubleDirty(on) {
+    const modal = document.getElementById('trouble-detail-modal');
+    if (modal) modal.dataset.dirty = on ? '1' : '';
+}
+
+function markTroubleDirtyFromEvent(e) {
+    const t = e.target;
+    if (!t || !t.closest || !t.closest('#trouble-detail-modal')) return;
+    if (t.closest('.ss-search, .tw-overlay, .ts-toolbar')) return; // 검색어·작업 불러오기 창·관리 줄은 제외
+    setTroubleDirty(true);
+}
+document.addEventListener('input', markTroubleDirtyFromEvent);
+document.addEventListener('change', markTroubleDirtyFromEvent);
+
+window.modalCloseGuards = window.modalCloseGuards || {};
+window.modalCloseGuards['trouble-detail-modal'] = {
+    name: 'Trouble 상세 정보',
+    isDirty: () => {
+        const modal = document.getElementById('trouble-detail-modal');
+        return !!(modal && modal.dataset.dirty === '1' && !isTroubleSheetLocked());
+    },
+    save: () => {
+        if (!checkTroubleImagesReady()) return Promise.resolve(false);
+        return saveTroubleDetail({ keepOpen: true }).then(ok => {
+            if (ok && typeof window.loadHomeTroubleShares === 'function') window.loadHomeTroubleShares();
+            return ok;
+        });
+    },
+    close: closeTroubleModal
+};
 
 // [추가] 위드온 등록 장비 목록 열 정의 (PC는 기존 순서, 모바일은 상태 → 공유 → 작업일 → Trouble 내용 → ...)
 const WITHON_COLUMN_TITLES = {
@@ -1576,6 +1614,7 @@ function saveTroubleDetail({ keepOpen = false, register = false } = {}) {
                 alert('저장 실패: ' + data.message);
                 return false;
             }
+            setTroubleDirty(false); // [추가] 저장 완료 → 저장할 내용 없음
             const savedId = isEtc && data.id ? data.id : troubleId;
             const reload = isEtc ? fetchEtcIssues : fetchTroubles;
             if (keepOpen) {
@@ -2033,7 +2072,7 @@ function ensureSheetImageLists() {
             list.className = 'ts-img-list';
             list.dataset.imgKey = key;
             t.insertAdjacentElement('afterend', list);
-            if (!t.placeholder) t.placeholder = '내용 입력 · 캡처 이미지는 Ctrl+V로 붙여넣기 (PNG/JPG, 1MB 이하)';
+            if (!t.placeholder) t.placeholder = '내용 입력 · 캡처 이미지 첨부(PNG/JPG, 1MB 이하)'; // [수정] 입력 예시 문구
         }
     });
 }
@@ -2062,7 +2101,10 @@ function addSheetImage(list, dataUrl) {
     del.title = '이미지 삭제';
     del.textContent = '✕';
     del.addEventListener('click', () => {
-        if (confirm('이 이미지를 삭제하시겠습니까?')) item.remove();
+        if (confirm('이 이미지를 삭제하시겠습니까?')) {
+            item.remove();
+            setTroubleDirty(true);
+        }
     });
     item.appendChild(img);
     item.appendChild(del);
@@ -2092,6 +2134,7 @@ function collectSheetImages() {
 // 이미지 파일을 목록에 추가 (붙여넣기·사진 첨부 공통: 형식·용량·개수 제한)
 function addSheetImageFiles(files, list) {
     if (!list) return;
+    setTroubleDirty(true); // [추가] 이미지 추가(붙여넣기·사진 첨부)
     const max = getSheetImageMax(list);
     let pendingCount = list.querySelectorAll('.ts-img-item').length;
     let pendingBytes = getSheetImagesTotalBytes();
@@ -2527,6 +2570,7 @@ function closeEquipWorkPicker() {
 }
 
 function applyEquipWork(w) {
+    setTroubleDirty(true); // [추가] 작업 불러오기로 채운 내용도 저장 전이면 확인
     const byId = (id) => document.getElementById(id);
     const fields = {
         situation: byId('trouble-modal-situation'),
@@ -2932,6 +2976,12 @@ function updateTroubleRegisterButtons() {
     const isEtc = modal.dataset.source === 'etc';
     const t = getCurrentTroubleItem();
     const registered = !!(t && t.registered_at);
+    // [추가] 처음 새로 작성하는 화면(아직 저장 전)에서는 PDF·이미지 버튼 숨김
+    const isNew = !(modal.dataset.mode === 'edit' && modal.dataset.troubleId);
+    ['btn-trouble-pdf', 'btn-trouble-copy-image'].forEach(id => {
+        const b = document.getElementById(id);
+        if (b) b.style.display = isNew ? 'none' : '';
+    });
     if (btnReg) btnReg.style.display = (isEtc && !registered) ? '' : 'none';
     // [추가] 완료 버튼: 등록 후 표시, 관리자 이상만 누를 수 있음
     //  - 조치중: [완료] / 조치완료: [완료 취소] (누르면 조치중으로 되돌림)

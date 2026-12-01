@@ -115,8 +115,83 @@ window.closeTopmostModal = function () {
     return false;
 };
 
+// [추가] 저장하지 않은 내용이 있는 창: 뒤로가기로 닫을 때 저장 여부 확인
+// - window.modalCloseGuards[모달 id] = { isDirty(): boolean, save(): Promise<boolean>, close(): void }
+window.modalCloseGuards = window.modalCloseGuards || {};
+
+// [추가] 저장 여부 확인 창 → Promise<'save' | 'discard' | 'cancel'>
+window.askSaveBeforeClose = function (name) {
+    return new Promise((resolve) => {
+        let box = document.getElementById('save-before-close-dialog');
+        if (!box) {
+            box = document.createElement('div');
+            box.id = 'save-before-close-dialog';
+            box.style.cssText = 'position:fixed;inset:0;z-index:40000;background:rgba(0,0,0,0.55);display:flex;align-items:center;justify-content:center;padding:16px;box-sizing:border-box;';
+            box.innerHTML = `
+                <div style="width:340px;max-width:100%;background:var(--c-surface,#161b22);border:1px solid var(--c-border,#30363d);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,0.5);overflow:hidden;">
+                    <div style="padding:14px 16px;border-bottom:1px solid var(--c-border,#30363d);font-weight:bold;color:var(--c-text,#e6edf3);">저장하지 않은 내용이 있습니다</div>
+                    <div data-msg style="padding:14px 16px;font-size:13px;line-height:1.6;color:var(--c-text-muted,#8b949e);"></div>
+                    <div style="display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap;padding:10px 16px 14px;">
+                        <button type="button" data-act="cancel" class="btn-gray-sm" style="height:32px;padding:0 12px;">취소</button>
+                        <button type="button" data-act="discard" class="btn-gray-sm" style="height:32px;padding:0 12px;">저장 안 하고 닫기</button>
+                        <button type="button" data-act="save" class="btn-blue-sm" style="height:32px;padding:0 12px;font-weight:bold;">저장 후 닫기</button>
+                    </div>
+                </div>`;
+            document.body.appendChild(box);
+        }
+        box.querySelector('[data-msg]').textContent = '수정한 내용이 아직 저장되지 않았습니다.\n저장하고 닫으시겠습니까?'; // [수정] 창 이름 없이 간단히
+        box.querySelector('[data-msg]').style.whiteSpace = 'pre-line';
+        box.style.display = 'flex';
+        const done = (act) => {
+            box.style.display = 'none';
+            box.onclick = null;
+            resolve(act);
+        };
+        box.onclick = (e) => {
+            const btn = e.target.closest('[data-act]');
+            if (btn) done(btn.dataset.act);
+            else if (e.target === box) done('cancel');
+        };
+    });
+};
+
+// [추가] 화면에 열려 있는 가장 위 모달 (z-index 기준)
+function getTopmostVisibleModal() {
+    const visible = Array.from(document.querySelectorAll('.modal-overlay, div[id$="-modal"]')).filter(m => {
+        if (m.id === 'global-loading-overlay') return false;
+        const style = window.getComputedStyle(m);
+        return (style.display === 'flex' || style.display === 'block') && style.visibility !== 'hidden' && m.offsetWidth > 0 && m.offsetHeight > 0;
+    });
+    visible.sort((a, b) => (parseInt(window.getComputedStyle(b).zIndex) || 0) - (parseInt(window.getComputedStyle(a).zIndex) || 0));
+    return visible[0] || null;
+}
+
+let saveBeforeCloseAsking = false;
+
 // 뒤로가기(popstate) 발생 시 열린 모달이 있으면 모달부터 닫기
 window.addEventListener('popstate', function (e) {
+    // [추가] 저장 여부 확인 창이 떠 있으면 뒤로가기는 '취소'와 같게 (창 유지)
+    if (saveBeforeCloseAsking) {
+        try { history.pushState({ modalOpen: true }, ''); } catch (err) { }
+        return;
+    }
+    // [추가] 저장하지 않은 내용이 있는 창이면 바로 닫지 않고 저장 여부 확인
+    const top = getTopmostVisibleModal();
+    const guard = top && window.modalCloseGuards[top.id];
+    if (guard && typeof guard.isDirty === 'function' && guard.isDirty()) {
+        try { history.pushState({ modalOpen: true, modalId: top.id }, ''); } catch (err) { } // 창이 남아 있으니 뒤로가기 기록 복원
+        saveBeforeCloseAsking = true;
+        window.askSaveBeforeClose(guard.name).then(async (act) => {
+            saveBeforeCloseAsking = false;
+            if (act === 'save') {
+                const ok = await guard.save();
+                if (ok) guard.close();
+            } else if (act === 'discard') {
+                guard.close();
+            }
+        });
+        return;
+    }
     const isClosed = window.closeTopmostModal();
     if (isClosed) {
         e.preventDefault();

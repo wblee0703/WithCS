@@ -587,6 +587,7 @@
         tbody.querySelectorAll('.tracking-parts-del').forEach(btn => {
             btn.addEventListener('click', () => {
                 partsItems.splice(Number(btn.dataset.idx), 1);
+                reportDirty = true; // [추가]
                 renderPartsTable();
             });
         });
@@ -610,6 +611,7 @@
             partsItems.push({ id: String(ai.id), code: ai.code || '', part: ai.part || '', spec: ai.spec || '', partno: ai.partno || '', qty });
         }
         qtyEl.value = 1;
+        reportDirty = true; // [추가]
         resetPartsPicker();
         renderPartsTable();
         const input = partsInputEl();
@@ -637,6 +639,7 @@
         const report = getReport(w);
         const basic = buildBasic(w, disp);
         reportCtx = { w, disp, mode, onSaved }; // [추가] onSaved: 저장(·Tracking 시작) 후 호출 (작업 상세 정보 버튼 갱신용)
+        reportDirty = false; // [추가] 방금 연 창은 저장할 내용 없음
 
         document.getElementById('tracking-report-title').textContent =
             mode === 'register' ? 'Tracking 등록 - 레포트 작성' : 'Tracking 레포트';
@@ -903,8 +906,28 @@
         const modal = document.getElementById('tracking-report-modal');
         if (modal) modal.style.display = 'none';
         closeReportModalEdit(); // [추가] 수정 가능 시간은 서버에 남고, 화면 타이머만 정리
+        reportDirty = false;
         reportCtx = null;
     }
+
+    // [추가] 저장하지 않은 수정 내용 표시 → 뒤로가기로 닫을 때 저장 여부 확인 (common.js)
+    //  - 창을 열 때·저장에 성공하면 초기화, 직접 입력·필요물품 추가/삭제/수량 변경 시 표시
+    let reportDirty = false;
+    const markReportDirty = (e) => {
+        const t = e.target;
+        if (!reportCtx || !t || !t.closest || !t.closest('#tracking-report-modal .modal-body')) return;
+        if (t.id === 'tracking-parts-input' || t.id === 'tracking-parts-qty') return; // 물품 검색·추가 전 수량은 제외
+        reportDirty = true;
+    };
+    document.addEventListener('input', markReportDirty);
+    document.addEventListener('change', markReportDirty);
+    window.modalCloseGuards = window.modalCloseGuards || {};
+    window.modalCloseGuards['tracking-report-modal'] = {
+        name: 'Tracking 레포트',
+        isDirty: () => !!(reportCtx && reportDirty && !reportCtx.locked),
+        save: async () => !!(await saveReport({ keepOpen: true })),
+        close: closeReportModal
+    };
 
     // 저장 성공 시 저장된 레포트 반환, 실패 시 null
     // opts.keepOpen: 저장 후 레포트 창 유지 (PDF 출력용)
@@ -959,6 +982,7 @@
             }
             reports.set(`${data.report.equipId}|${data.report.familyId}`, data.report);
             saveReportCache();
+            reportDirty = false; // [추가] 저장 완료 → 저장할 내용 없음
 
             if (mode === 'register' && !w.isFlagged) {
                 const ok = await window.setTrackingFlag(w.site, w.equipKey, w.familyId, true);

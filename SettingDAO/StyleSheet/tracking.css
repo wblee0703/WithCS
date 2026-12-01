@@ -274,9 +274,30 @@
         height: auto;
     }
 
+    /* [수정] 모바일: 건수 카드 4개를 한 줄에 */
+    .tracking-summary {
+        flex-wrap: nowrap;
+        gap: 6px;
+    }
+
     .tracking-summary-card {
-        min-width: calc(50% - 5px);
-        flex: 1;
+        min-width: 0;
+        flex: 1 1 0;
+        padding: 6px 8px;
+        border-left-width: 3px;
+        gap: 2px;
+    }
+
+    .tracking-summary-label {
+        font-size: 11px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        max-width: 100%;
+    }
+
+    .tracking-summary-count {
+        font-size: 18px;
     }
 
     /* 필터: 드롭다운 1줄에 2개씩, 검색 + 초기화 버튼은 마지막 한 줄 */
@@ -415,6 +436,15 @@
     max-width: 95vw;
     height: auto;
     max-height: 92vh;
+    max-height: 92dvh; /* [수정] 주소창·하단 메뉴를 뺀 실제 보이는 높이 기준 */
+}
+
+/* [수정] 모바일: 레포트 창 위아래가 잘리지 않도록 높이 줄임 */
+@media (max-width: 768px) {
+    .tracking-report-window {
+        max-height: 82vh;
+        max-height: 85dvh;
+    }
 }
 
 .tracking-report-body {

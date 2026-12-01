@@ -21,6 +21,7 @@
     width: 100% !important;
     max-width: 1900px;
     height: 92vh !important;
+    height: 92dvh !important; /* [수정] Tracking 레포트 창과 같은 높이 (실제 보이는 높이 기준) */
     display: flex;
     flex-direction: column;
 }
@@ -430,11 +431,23 @@
 }
 
 @media (max-width: 950px) {
+    /* [수정] 주소창·하단 메뉴에 가려 위아래가 잘리지 않도록 실제 보이는 높이 기준 */
     .trouble-modal-large {
-        height: 100vh !important;
+        height: 92vh !important;
+        height: 92dvh !important;
         max-width: 100%;
     }
+}
 
+/* [수정] 휴대폰: Tracking 레포트 창과 같은 높이 (같은 기준 너비 768px) */
+@media (max-width: 768px) {
+    .trouble-modal-large {
+        height: 82vh !important;
+        height: 85dvh !important;
+    }
+}
+
+@media (max-width: 950px) {
     /* 모바일: 시트와 첨부 자료를 위아래로 이어서 길게 스크롤 */
     .ts-pages {
         gap: 12px;
@@ -529,6 +542,11 @@
 
     .ts-table .ts-col-label {
         width: 90px;
+    }
+
+    /* [수정] 모바일: 2·3번(이상 현상·조치내용) 항목명 칸을 조금 넓게 */
+    .ts-body-table .ts-col-label {
+        width: 115px;
     }
 
     .ts-table th {
@@ -713,6 +731,27 @@
     min-width: 0;
 }
 
+/* [추가] 모바일: 최종 수정은 제목(Trouble 상세 정보) 아래 줄에 왼쪽 정렬, 닫기 버튼은 첫 줄 오른쪽 */
+@media (max-width: 950px) {
+    #trouble-detail-modal .modal-header {
+        flex-wrap: wrap;
+        row-gap: 2px;
+    }
+
+    #trouble-detail-modal .modal-header #btn-close-trouble-modal {
+        order: 1;
+        margin-left: auto;
+    }
+
+    #trouble-detail-modal .modal-header .ts-updated-header {
+        order: 2;
+        flex-basis: 100%;
+        margin-left: 0;
+        margin-right: 0;
+        text-align: left;
+    }
+}
+
 /* [수정] 조치 일은 위드온 등록 장비·기타 이슈 모두 표시하지 않음 (완료 여부만)
    - 위드온 등록 장비의 조치 일은 작업 이력 값이 그대로 유지·저장됨 */
 .ts-action-date-group {
@@ -784,6 +823,15 @@
     width: 100%;
 }
 
+/* [수정] 사업장·설비명 드롭다운은 [직접입력] 버튼까지 포함한 칸 전체 너비 사용 */
+#trouble-sheet .ts-pick-cell {
+    position: relative;
+}
+
+#trouble-sheet .ts-pick-cell .ss-wrap {
+    position: static;
+}
+
 #trouble-sheet .ss-native {
     display: none !important;
 }
@@ -827,9 +875,7 @@
     top: calc(100% + 2px);
     left: 0;
     z-index: 1000;
-    min-width: 100%;
-    width: max-content;
-    max-width: 360px;
+    width: 100%; /* [수정] 드롭다운·검색창 너비를 선택 칸 너비에 맞춤 */
     background: #ffffff;
     border: 1px solid #a6a6a6;
     border-radius: 0;
@@ -884,6 +930,7 @@
     border-bottom: 1px solid #eceef2;
     border-radius: 0;
     cursor: pointer;
+    /* [수정] 긴 설비명은 줄바꿈 없이 한 줄로, 넘치면 줄임표시(…) */
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -910,11 +957,6 @@
     text-align: center;
 }
 
-@media (max-width: 950px) {
-    #trouble-sheet .ss-panel {
-        max-width: calc(100vw - 40px);
-    }
-}
 
 /* [추가] 기타 이슈 '장비 작업 불러오기' (완료 여부 옆 버튼 + 작업 선택 창) */
 .ts-etc-only {
@@ -1306,6 +1348,44 @@
     #trouble-detail-modal .ts-toolbar #btn-register-trouble,
     #trouble-detail-modal .ts-toolbar #btn-complete-trouble {
         order: 1;
+    }
+}
+
+/* [추가] 모바일 Trouble 새로 등록: 장비 작업 불러오기 · 이슈 내부 공유 · 저장 · 등록을 한 줄에 */
+@media (max-width: 950px) {
+    #trouble-detail-modal:not([data-mode="edit"]) .ts-toolbar {
+        flex-wrap: nowrap;
+        gap: 6px;
+        padding: 8px 10px;
+    }
+
+    #trouble-detail-modal:not([data-mode="edit"]) .ts-toolbar-group {
+        flex-wrap: nowrap;
+        gap: 5px;
+    }
+
+    #trouble-detail-modal:not([data-mode="edit"]) .ts-toolbar-group:first-child {
+        flex-shrink: 0;
+    }
+
+    #trouble-detail-modal:not([data-mode="edit"]) .ts-toolbar-group:last-child {
+        width: auto;
+        flex: 1 1 auto;
+        min-width: 0;
+        justify-content: flex-end;
+    }
+
+    #trouble-detail-modal:not([data-mode="edit"]) .ts-toolbar #btn-load-equip-work,
+    #trouble-detail-modal:not([data-mode="edit"]) .ts-toolbar #btn-share-trouble {
+        height: 30px;
+        padding: 0 8px;
+        font-size: 12px;
+    }
+
+    #trouble-detail-modal:not([data-mode="edit"]) .ts-toolbar #btn-save-trouble,
+    #trouble-detail-modal:not([data-mode="edit"]) .ts-toolbar #btn-register-trouble {
+        min-width: 0;
+        padding: 0 10px;
     }
 }
 
