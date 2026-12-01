@@ -200,49 +200,28 @@
     // [추가] 모바일(768px 이하): 관리 열을 경과 다음에 표시
     const trackingMobileQuery = window.matchMedia('(max-width: 768px)');
 
+    // [수정] 모바일 열 순서: 상태·관리·작업일·장비·구분·증상·사업장·필요물품 …
+    //  - 원래(PC) 순서: 상태·작업일·사업장·장비·구분·증상·필요물품·작업 수·담당자·고객사 담당자·조치 예정일·관리
+    const TRACKING_MOBILE_ORDER = [0, 11, 1, 3, 4, 5, 2, 6, 7, 8, 9, 10];
+    let trackingHeadCells = null; // 원래 순서의 제목·열 (처음 한 번 저장)
+    let trackingCols = null;
+    function orderTrackingCells(parent, cells, mobile) {
+        if (!parent || !cells || cells.length !== TRACKING_MOBILE_ORDER.length) return;
+        const order = mobile ? TRACKING_MOBILE_ORDER.map(i => cells[i]) : cells;
+        if (order.every((c, i) => parent.children[i] === c)) return;
+        order.forEach(c => parent.appendChild(c));
+    }
+
     function placeTrackingActionsHeader() {
         const table = document.getElementById('tracking-table');
         if (!table) return;
         const headRow = table.querySelector('thead tr');
         const colgroup = table.querySelector('colgroup');
+        if (headRow && !trackingHeadCells) trackingHeadCells = Array.from(headRow.children);
+        if (colgroup && !trackingCols) trackingCols = Array.from(colgroup.children);
         const mobile = trackingMobileQuery.matches;
-        const moveTo = (parent, el, mobilePos) => {
-            if (!parent || !el) return;
-            if (mobile) {
-                const target = Array.from(parent.children).filter(c => c !== el)[mobilePos];
-                if (el.nextElementSibling !== target) parent.insertBefore(el, target || null);
-            } else if (parent.lastElementChild !== el) {
-                parent.appendChild(el);
-            }
-        };
-        if (headRow) {
-            const th = Array.from(headRow.children).find(c => c.textContent.trim() === '관리');
-            moveTo(headRow, th, 1);
-            // [추가] 모바일: 증상은 관리 다음, PC는 구분 다음(원래 자리)
-            const symTh = Array.from(headRow.children).find(c => c.textContent.trim() === '증상');
-            if (symTh) {
-                if (mobile) {
-                    const target = Array.from(headRow.children).filter(c => c !== symTh)[3]; // [수정] 작업일 다음
-                    if (symTh.nextElementSibling !== target) headRow.insertBefore(symTh, target || null);
-                } else {
-                    const typeTh = Array.from(headRow.children).find(c => c.textContent.trim() === '구분');
-                    if (typeTh && typeTh.nextElementSibling !== symTh) headRow.insertBefore(symTh, typeTh.nextElementSibling);
-                }
-            }
-        }
-        if (colgroup) {
-            moveTo(colgroup, colgroup.querySelector('col.col-actions'), 1);
-            const symCol = colgroup.querySelector('col.col-symptom');
-            if (symCol) {
-                if (mobile) {
-                    const target = Array.from(colgroup.children).filter(c => c !== symCol)[3]; // [수정] 작업일 다음
-                    if (symCol.nextElementSibling !== target) colgroup.insertBefore(symCol, target || null);
-                } else {
-                    const typeCol = colgroup.querySelector('col.col-type');
-                    if (typeCol && typeCol.nextElementSibling !== symCol) colgroup.insertBefore(symCol, typeCol.nextElementSibling);
-                }
-            }
-        }
+        orderTrackingCells(headRow, trackingHeadCells, mobile);
+        orderTrackingCells(colgroup, trackingCols, mobile);
     }
 
     if (trackingMobileQuery.addEventListener) {
@@ -287,7 +266,7 @@
                 <td class="tc"><div class="tracking-status-line"><span class="tracking-status" style="--st-color:${st.color}">${st.label}</span>${elapsedCell(w)}</div>${reason}</td>
                 <td class="tc">${esc(w.baseDate || '-')}</td>
                 <td class="tracking-nowrap tc" title="${esc(w.site)}">${esc(w.site)}</td>
-                <td class="tracking-equip" title="${esc(w.equipKey)}">${esc(disp.name)}${disp.sub ? ` <span class="equip-serial">[${esc(disp.sub)}]</span>` : ''}</td>
+                <td class="tracking-equip" title="${esc(w.equipKey)}"><div class="te-name">${esc(disp.name)}</div>${disp.sub ? `<div class="te-sub equip-serial">${esc(disp.sub)}</div>` : ''}</td>
                 <td>${esc(w.parentLog.type || '-')}${w.detailStr ? `<div class="tracking-sub">${esc(w.detailStr)}</div>` : ''}</td>
                 <td class="tracking-content" title="${esc(symptom)}">${symptom ? esc(symptom.split(/\r?\n/)[0]) : dash}</td>
                 <td class="tracking-content" title="${esc(parts)}">${parts ? esc(parts) : dash}</td>
@@ -344,12 +323,8 @@
                     window.openEventDetailModal(w.site, w.equipKey, w.openId, false);
                 }
             };
-            // [추가] 모바일: 관리 열을 경과 다음(3번째)으로
-            if (trackingMobileQuery.matches && tr.children.length > 6) {
-                const symptomTd = tr.children[5]; // 증상 (원래 순서: 상태·작업일·사업장·장비·구분·증상 …)
-                tr.insertBefore(tr.lastElementChild, tr.children[1]); // [수정] 관리: 상태 다음
-                tr.insertBefore(symptomTd, tr.children[3]);           // [수정] 증상: 작업일 다음 (상태·관리·작업일·증상)
-            }
+            // [수정] 모바일: 상태·관리·작업일·장비·구분·증상·사업장 순
+            if (trackingMobileQuery.matches) orderTrackingCells(tr, Array.from(tr.children), true);
             frag.appendChild(tr);
         });
         tbody.appendChild(frag);
@@ -658,8 +633,18 @@
     function renderPartsTable() {
         const tbody = document.getElementById('tracking-parts-tbody');
         if (!tbody) return;
+        // [수정] 빈 안내는 표 아래 캡션으로 (colspan 행이 숨긴 열 수만큼 빈 열을 만들어 모바일에서 제목이 어긋나던 문제)
+        const table = tbody.closest('table');
+        let cap = table ? table.querySelector('caption.tracking-parts-empty') : null;
+        if (table && !cap) {
+            cap = document.createElement('caption');
+            cap.className = 'tracking-parts-empty';
+            cap.textContent = '추가된 물품이 없습니다.';
+            table.insertBefore(cap, table.firstChild);
+        }
+        if (cap) cap.style.display = partsItems.length === 0 ? '' : 'none';
         if (partsItems.length === 0) {
-            tbody.innerHTML = '<tr><td colspan="7" class="tracking-parts-empty">추가된 물품이 없습니다.</td></tr>';
+            tbody.innerHTML = '';
             return;
         }
         tbody.innerHTML = partsItems.map((it, i) => `

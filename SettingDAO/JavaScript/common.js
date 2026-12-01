@@ -5275,19 +5275,7 @@ window.renderTrackingActions = async function (boxId, site, equip, familyId, opt
                 location.href = '/tracking';
             }
         });
-        const closeDenied = window.getSiteManageDeniedReason(window.getSiteGroupOfSite(site), '정상화 완료'); // [추가] 해당 사업장 관리자만
-        const closeBtn = mkBtn('btn-tracking-close', '정상화 완료', '최종 증상/원인/조치사항 입력 후 Tracking 체크 해제 (최초 작업 + 추가작업 전체)', async (b) => {
-            if (closeDenied) { alert(closeDenied); return; }
-            b.disabled = true;
-            const done = await window.openTrackingCloseModal(site, equip, familyId);
-            if (!done) { b.disabled = false; return; }
-            if (typeof opts.onFlagChange === 'function') opts.onFlagChange(false);
-            refresh({ closed: true });
-        });
-        if (isLoggedIn && closeDenied) {
-            closeBtn.disabled = true;
-            closeBtn.title = closeDenied;
-        }
+        // [수정] 정상화 완료는 Tracking 레포트 창에서만 (추가 작업 내역·작업 상세 정보 창에서는 버튼 없음)
         return;
     }
 
