@@ -4127,6 +4127,9 @@ def update_user_info():
         user.site = site_from_department(user.department)  # [변경] 사업장은 소속 기준 자동 지정
     if 'position' in data: user.position = data['position']
     if 'name' in data: user.name = data['name']
+    # [추가] 최종관리자는 사업장을 직접 지정 가능 (그 외는 소속 기준 자동 지정)
+    if 'site' in data and session.get('role') == 'superadmin':
+        user.site = str(data.get('site') or '').strip()[:100]
     if 'role' in data and session.get('role') in ['admin', 'superadmin']:
         if user.role != 'superadmin' and user.id != 'admin' and user.id != os.environ.get('APP_ADMIN_ID', 'admin'):
             # [보안] 본인 권한은 일반/관리자 사이에서만 변경 (관리자가 스스로 최종관리자로 올리거나 퇴사 처리 불가)
@@ -4365,6 +4368,8 @@ def admin_update_any_user():
         user.site = site_from_department(user.department)  # [변경] 사업장은 소속 기준 자동 지정
     if 'position' in data: user.position = data['position']
     if 'name' in data: user.name = data['name']
+    if 'site' in data:   # [추가] 최종관리자 전용 API: 사업장 직접 지정
+        user.site = str(data.get('site') or '').strip()[:100]
     if 'role' in data: user.role = data['role']
     if 'pw' in data and data['pw']: # 비밀번호 변경(입력) 시에만 적용
         user.pw = generate_password_hash(data['pw'], method='pbkdf2:sha256:50000')

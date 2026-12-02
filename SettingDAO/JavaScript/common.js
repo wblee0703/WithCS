@@ -3426,7 +3426,7 @@ window.renderMyInfoEdit = function (user) {
             siteSelect.appendChild(opt);
         });
         // [변경] 사업장은 소속에 따라 자동 지정
-        applyAutoSiteToSelect(siteSelect, window.getSiteByDepartment(user.department));
+        applyAutoSiteToSelect(siteSelect, canEditUserSite() ? (user.site || '') : window.getSiteByDepartment(user.department));
     }
 
     const btnSave = clone.getElementById('btn-save-my-info');
@@ -3440,7 +3440,7 @@ window.renderMyInfoEdit = function (user) {
             const pos = document.getElementById('edit-my-pos').value.trim();
             const name = document.getElementById('edit-my-name').value.trim();
             const role = document.getElementById('edit-my-role').value;
-            const site = window.getSiteByDepartment(dept); // [변경] 소속 기준 자동 지정
+            const site = resolveUserSite(document.getElementById('edit-my-site'), dept); // [변경] 소속 기준 자동 지정 (최종관리자는 직접 선택)
 
             if (!dept || !pos || !name) return alert("소속, 직급, 이름을 모두 입력해주세요.");
             const orgErr = validateDivisionDept(division, dept, false);
@@ -6174,8 +6174,23 @@ function applyAutoSiteToSelect(selectEl, site) {
         selectEl.appendChild(opt);
     }
     selectEl.value = site || '';
-    selectEl.disabled = true;
-    selectEl.title = '사업장은 소속에 따라 자동 지정됩니다. (해당 없으면 전체 사업장)';
+    // [수정] 최종관리자는 사업장을 직접 바꿀 수 있음 (소속을 바꾸면 기본값으로 다시 맞춰짐)
+    const canEdit = canEditUserSite();
+    selectEl.disabled = !canEdit;
+    selectEl.title = canEdit
+        ? '최종관리자는 사업장을 직접 선택할 수 있습니다. (소속을 바꾸면 소속 기준으로 다시 맞춰짐)'
+        : '사업장은 소속에 따라 자동 지정됩니다. (해당 없으면 전체 사업장)';
+}
+
+// [추가] 사업장 직접 변경 가능 여부 (최종관리자만)
+function canEditUserSite() {
+    return sessionStorage.getItem('userRole') === 'superadmin';
+}
+
+// [추가] 저장할 사업장: 최종관리자는 선택한 값, 그 외는 소속 기준 자동 지정
+function resolveUserSite(selectEl, dept) {
+    if (canEditUserSite() && selectEl) return selectEl.value || '';
+    return window.getSiteByDepartment(dept);
 }
 
 // [추가] 읽기 전용 입력창에 선택 목록(드롭다운)을 붙이는 공통 함수
@@ -6395,7 +6410,7 @@ window.openAllUsersModal = function () {
             const dept = document.getElementById('edit-all-dept').value.trim();
             const pos = document.getElementById('edit-all-pos').value.trim();
             const role = document.getElementById('edit-all-role').value;
-            const site = window.getSiteByDepartment(dept); // [변경] 소속 기준 자동 지정
+            const site = resolveUserSite(document.getElementById('edit-all-site'), dept); // [변경] 소속 기준 자동 지정 (최종관리자는 직접 선택)
 
             if (!name || !dept || !pos) return alert('이름, 소속, 직급을 입력해주세요.');
             const orgErr = validateDivisionDept(division, dept, false);
@@ -6590,7 +6605,7 @@ window.loadAllUsersList = function () {
                         const roleSel = document.getElementById('edit-all-role');
                         roleSel.value = u.role || 'user';
                         roleSel.dataset.original = roleSel.value;   // 퇴사·복구 확인 문구용
-                        applyAutoSiteToSelect(document.getElementById('edit-all-site'), window.getSiteByDepartment(u.department));
+                        applyAutoSiteToSelect(document.getElementById('edit-all-site'), canEditUserSite() ? (u.site || '') : window.getSiteByDepartment(u.department));
                     };
                     list.appendChild(li);
                 });
