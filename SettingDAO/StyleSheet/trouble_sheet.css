@@ -319,6 +319,15 @@
     width: 36px;
 }
 
+/* [추가] 수정 중이 아닐 때(등록 후·수정완료)는 삭제 버튼 칸을 없애고 전체 너비 사용 */
+#trouble-detail-modal.ts-locked .ts-consult .ts-col-del {
+    width: 0;
+}
+
+#trouble-detail-modal.ts-locked .ts-consult tr > :nth-child(4) {
+    display: none;
+}
+
 .ts-consult td {
     height: 40px;
 }
@@ -600,6 +609,72 @@ body.ts-img-dragging * {
     .ts-img-add:active {
         background: #e7e9ee;
     }
+
+    /* [추가] 모바일: 2·3번 구간 항목명(이슈 내용·발생 증상 등)을 내용 위에 두고 내용은 전체 너비 사용 */
+    #trouble-detail-modal .ts-body-table,
+    #trouble-detail-modal .ts-body-table tbody,
+    #trouble-detail-modal .ts-body-table tr,
+    #trouble-detail-modal .ts-body-table th,
+    #trouble-detail-modal .ts-body-table td {
+        display: block;
+        width: auto;
+    }
+
+    #trouble-detail-modal .ts-body-table colgroup {
+        display: none;
+    }
+
+    #trouble-detail-modal .ts-body-table tr {
+        position: relative;
+        border: 1px solid #a6a6a6;
+        border-top: 0;
+    }
+
+    #trouble-detail-modal .ts-body-table tr:first-child {
+        border-top: 1px solid #a6a6a6;
+    }
+
+    #trouble-detail-modal .ts-body-table th,
+    #trouble-detail-modal .ts-body-table td {
+        border: 0;
+    }
+
+    #trouble-detail-modal .ts-body-table th {
+        text-align: center;
+        padding: 5px 40px;
+        min-height: 30px;
+        box-sizing: border-box;
+        background: #d6dce5;
+        color: #1f2d3d;
+        border-bottom: 1px solid #a6a6a6;
+    }
+
+    #trouble-detail-modal .ts-body-table th br {
+        display: none;
+    }
+
+    /* 사진 아이콘은 항목명 줄 오른쪽으로 옮겨 내용 칸 너비를 비우지 않음 */
+    #trouble-detail-modal .ts-body-table .ts-img-cell {
+        position: static;
+    }
+
+    #trouble-detail-modal .ts-body-table .ts-img-cell > .ts-area {
+        padding-right: 5px;
+    }
+
+    #trouble-detail-modal .ts-body-table .ts-img-add {
+        top: 2px;
+        right: 4px;
+        width: 26px;
+        height: 26px;
+        line-height: 24px;
+        font-size: 14px;
+    }
+
+    /* 수정 중이 아닐 때(등록 후·수정완료)는 아이콘 자리를 비우지 않음 */
+    #trouble-detail-modal.ts-locked .ts-img-cell > .ts-area {
+        padding-right: 5px;
+    }
 }
 
 /* 출력 시 관리용 요소 숨김 */
@@ -722,6 +797,13 @@ body.ts-img-dragging * {
         justify-content: center;
     }
 
+    #trouble-detail-modal.ts-locked .ts-consult tr {
+        grid-template-columns: 42% 1fr;
+        grid-template-areas:
+            "date target"
+            "content content";
+    }
+
     .ts-title-btn {
         right: 6px;
         padding: 3px 8px;
@@ -815,6 +897,16 @@ body.ts-img-dragging * {
 .ts-print .ts-info .ts-static,
 .ts-print .ts-static.ts-center {
     text-align: center;
+}
+
+/* [수정] 사업장·설비명(선택 칸) 값도 칸 전체 너비로 펼쳐 가운데 정렬 */
+.ts-print .ts-pick-cell {
+    padding-right: 0;
+}
+
+.ts-print .ts-pick-cell > .ts-static {
+    flex: 1;
+    min-width: 0;
 }
 
 .ts-print .ts-title-attach {
@@ -1780,5 +1872,12 @@ body.ts-img-dragging * {
 
     #trouble-detail-modal.ts-editing .ts-toolbar #btn-share-trouble {
         margin-right: auto;
+    }
+}
+
+/* [추가] 모바일: 공유 버튼 명칭에서 '이슈' 빼고 '공유 중' / '내부 공유'로 표시 */
+@media (max-width: 950px) {
+    .ts-share-btn .ts-share-word {
+        display: none;
     }
 }

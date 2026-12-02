@@ -1754,9 +1754,39 @@ function getTroubleExportName() {
     return parts.join('_').replace(/[\\/:*?"<>|\s]+/g, '_');
 }
 
+// [추가] PDF 인쇄 시 섹션 제목이 페이지 끝에 홀로 남지 않게:
+// 제목 + 표 머리줄·첫 내용 줄을 한 묶음(넘김 금지)으로 만들고 나머지 줄은 이어지는 표로 분리
+function keepTroubleSectionTitles(node) {
+    node.querySelectorAll('.ts-section').forEach(sec => {
+        const table = sec.nextElementSibling;
+        if (!table || table.tagName !== 'TABLE') return;
+        const rows = Array.from(table.rows);
+        if (!rows.length) return;
+        let cut = rows.findIndex(r => r.querySelector('td'));
+        cut = cut < 0 ? rows.length : cut + 1;
+        const keep = document.createElement('div');
+        keep.className = 'ts-keep-block';
+        sec.parentNode.insertBefore(keep, sec);
+        keep.appendChild(sec);
+        if (cut >= rows.length) { keep.appendChild(table); return; }
+        const head = table.cloneNode(false);
+        const cg = table.querySelector('colgroup');
+        if (cg) head.appendChild(cg.cloneNode(true));
+        const body = document.createElement('tbody');
+        rows.slice(0, cut).forEach(r => body.appendChild(r));
+        head.appendChild(body);
+        keep.appendChild(head);
+        table.classList.add('ts-table-cont');
+        // 이어지는 표 첫 줄 위 테두리는 겹치지 않게 제거
+        Array.from(rows[cut].cells).forEach(c => { c.style.borderTop = '0'; });
+    });
+    return node;
+}
+
 function exportTroublePdf() {
     const node = buildTroubleExportNode();
     if (!node) return;
+    keepTroubleSectionTitles(node);
     const cssLink = document.querySelector('link[href*="trouble_sheet.css"]');
     const cssHref = cssLink ? cssLink.href : '';
     const win = window.open('', '_blank', 'width=960,height=1000');
@@ -1778,6 +1808,8 @@ ${cssHref ? `<link rel="stylesheet" href="${escapeHtml(cssHref)}">` : ''}
     .ts-print .ts-page-attach.ts-attach-compact { margin-top: 16px; }
     .ts-print .ts-page-break { display: block; height: 0; margin: 0; padding: 0; border: 0; break-after: page; page-break-after: always; }
     .ts-print tr, .ts-print .ts-img-item { break-inside: avoid; page-break-inside: avoid; }
+    .ts-print .ts-keep-block { break-inside: avoid; page-break-inside: avoid; }
+    .ts-print .ts-section { break-after: avoid; page-break-after: avoid; }
 </style></head><body>${node.outerHTML}</body></html>`);
     win.document.close();
     const doPrint = () => { win.focus(); win.print(); };
@@ -1889,7 +1921,7 @@ function setTroubleShareButton(enabled, shared, by, at) {
     if (!btn) return;
     btn.disabled = !enabled;
     btn.classList.toggle('active', !!shared);
-    btn.textContent = shared ? '📢 이슈 공유 중' : '📢 이슈 내부 공유';
+    btn.innerHTML = shared ? '📢 <span class="ts-share-word">이슈 </span>공유 중' : '📢 <span class="ts-share-word">이슈 </span>내부 공유';
     if (!enabled) btn.title = '저장한 Trouble 이력만 공유할 수 있습니다.';
     else if (shared) btn.title = `Home 'Trouble 이슈 공유'에 공유 중${at ? ` (${at}${by ? ` · ${by}` : ''})` : ''}\n누르면 공유를 해제합니다.`;
     else btn.title = "Home 운영관리 'Trouble 이슈 공유' 카드에 공유";
