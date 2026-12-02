@@ -1165,3 +1165,11 @@ caption.tracking-parts-empty {
 #tracking-table td.tc .tracking-actions {
     justify-content: center;
 }
+
+/* [추가] 모바일: 레포트 수정 중에는 PDF·이미지 버튼 숨김 */
+@media (max-width: 950px) {
+    #tracking-report-modal.tr-editing #btn-tracking-report-pdf,
+    #tracking-report-modal.tr-editing #btn-tracking-report-copy {
+        display: none !important;
+    }
+}

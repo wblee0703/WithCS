@@ -1496,13 +1496,51 @@ function getSheetAutoValues(t) {
     };
 }
 
+// [추가] 납품일 (캘린더 선택)
+//  - 2024-03-05 / 2024.3.5 / 2024/03/05 형식은 날짜로 바꿔 표시
+//  - 날짜가 아닌 예전 입력값(예: 2019)은 지워지지 않도록 글자 칸으로 그대로 표시, 지우면 다시 날짜 칸
+function normalizeDeliveryDate(v) {
+    const m = String(v || '').trim().match(/^(\d{4})[-./](\d{1,2})[-./](\d{1,2})/);
+    if (!m) return null;
+    const mm = Number(m[2]), dd = Number(m[3]);
+    if (mm < 1 || mm > 12 || dd < 1 || dd > 31) return null;
+    return `${m[1]}-${String(mm).padStart(2, '0')}-${String(dd).padStart(2, '0')}`;
+}
+
+function setTroubleDeliveryValue(v) {
+    const el = document.getElementById('trouble-modal-delivery');
+    if (!el) return;
+    const raw = String(v || '').trim();
+    const d = normalizeDeliveryDate(raw);
+    if (!raw || d) {
+        el.type = 'date';
+        el.value = d || '';
+        el.title = '';
+    } else {
+        el.type = 'text';
+        el.value = raw;
+        el.title = '예전에 입력한 값입니다. 지우면 캘린더에서 날짜를 고를 수 있습니다.';
+    }
+}
+
+document.addEventListener('input', (e) => {
+    const el = e.target;
+    if (el && el.id === 'trouble-modal-delivery' && el.type === 'text' && !el.value.trim()) {
+        el.type = 'date';
+        el.title = '';
+        el.focus();
+    }
+});
+
 function fillTroubleSheet(t) {
     const saved = parseSheetData(t && t.sheet_data);
     const auto = t ? getSheetAutoValues(t) : {};
     document.querySelectorAll('#trouble-sheet [data-sheet]').forEach(el => {
         const key = el.dataset.sheet;
         // 한 번 저장된 항목은 저장값 유지 (지운 값도 그대로), 저장 전이면 장비 정보에서 자동 입력
-        el.value = Object.prototype.hasOwnProperty.call(saved, key) ? (saved[key] || '') : (auto[key] || '');
+        const v = Object.prototype.hasOwnProperty.call(saved, key) ? (saved[key] || '') : (auto[key] || '');
+        if (key === 'delivery') setTroubleDeliveryValue(v); // [추가] 납품일: 날짜 칸 (예전 글자 값은 그대로 표시)
+        else el.value = v;
     });
     renderConsultRows(Array.isArray(saved.consults) ? saved.consults : []);
     // [추가] 글 사이 이미지 위치 (이미지는 loadTroubleImages()에서 받은 뒤 이 위치에 배치)
@@ -2894,7 +2932,11 @@ function renderEtcEquipOptions(list, site) {
 }
 
 function applyEtcEquip(e) {
-    const set = (key, v) => { const el = etcSheetField(key); if (el) el.value = v || ''; };
+    const set = (key, v) => {
+        if (key === 'delivery') { setTroubleDeliveryValue(v); return; } // [추가] 납품일: 날짜 칸
+        const el = etcSheetField(key);
+        if (el) el.value = v || '';
+    };
     const lineParts = [e.floor, e.detail_loc].map(v => String(v || '').trim()).filter(Boolean);
     set('equip_ref', e.id);
     set('customer', e.site_name);
@@ -3666,6 +3708,7 @@ function updateTroubleRegisterButtons() {
     // [추가] 등록된 Trouble은 공유 시트 수정 불가 (수정 중일 때만 풀림)
     const editing = !done && !!(troubleEditSession && t && String(troubleEditSession.id) === String(t.id));
     setTroubleSheetLocked(isEtc && registered && !editing);
+    modal.classList.toggle('ts-editing', registered && editing); // [추가] 모바일: 수정 중에는 PDF·이미지 버튼 숨김 (CSS)
     // [추가] 수정 중(30분)에는 [완료] 숨김 → [수정완료] 후 다시 표시
     if (btnDone && editing) btnDone.style.display = 'none';
     // [수정] 3단계(조치완료): [완료 취소]만 표시 (수정 버튼 숨김)
@@ -3952,16 +3995,23 @@ function startTroubleEditSession() {
 }
 
 // auto: 30분이 지나 자동으로 마치는 경우 (확인 창 없이 저장)
-function finishTroubleEditSession(auto) {
+// [수정] 직접 [수정완료]: 선택 창 [저장 후 수정완료] / [저장 안 하고 수정완료] / [취소]
+async function finishTroubleEditSession(auto) {
     if (!troubleEditSession) return;
+    if (!auto) {
+        const name = sessionStorage.getItem('userName') || sessionStorage.getItem('userId') || '로그인 사용자';
+        const modal = document.getElementById('trouble-detail-modal');
+        const message = `최종 수정한 사람(${name})과 시각이 수정 이력으로 남습니다.`;
+        const choice = typeof window.showEditDoneChoice === 'function'
+            ? await window.showEditDoneChoice({ title: '수정완료', message, dirty: !!(modal && modal.dataset.dirty === '1') })
+            : (confirm(`수정한 내용을 저장하고 수정을 마칩니다.\n수정완료 하시겠습니까?`) ? 'save' : '');
+        if (!choice || !troubleEditSession) return;
+        if (choice === 'discard') { discardTroubleEditSession(); return; }
+    }
     if (!checkTroubleImagesReady()) return;
     if (!checkTroubleRequired()) {
         if (auto) alert(`수정 시간(${TROUBLE_EDIT_MINUTES}분)이 끝나가지만 필수 항목이 비어 있어 저장하지 못했습니다.`);
         return;
-    }
-    if (!auto) {
-        const name = sessionStorage.getItem('userName') || sessionStorage.getItem('userId') || '로그인 사용자';
-        if (!confirm(`수정한 내용을 저장하고 수정을 마칩니다.\n수정한 사람(${name})과 시각이 최종 수정 이력으로 남습니다.\n\n수정완료 하시겠습니까?`)) return;
     }
     const id = troubleEditSession.id;
     const btnDone = document.getElementById('btn-edit-done-trouble');
@@ -3981,4 +4031,26 @@ function finishTroubleEditSession(auto) {
                 : '수정되었습니다.');
         });
     });
+}
+
+// [추가] 저장 안 하고 수정완료: 수정을 끝내고 마지막으로 저장한 내용으로 다시 표시
+function discardTroubleEditSession() {
+    if (!troubleEditSession) return;
+    const id = troubleEditSession.id;
+    const modal = document.getElementById('trouble-detail-modal');
+    const source = (modal && modal.dataset.source) || 'etc';
+    const btnDone = document.getElementById('btn-edit-done-trouble');
+    if (btnDone) btnDone.disabled = true;
+    troubleEditRequest(id, 'EDIT_END')
+        .catch(e => console.error(e))
+        .then(() => fetchEtcIssues())
+        .then(() => {
+            stopTroubleEditSession();
+            const sameOpen = modal && modal.style.display !== 'none' && String(modal.dataset.troubleId) === String(id);
+            if (sameOpen) openTroubleModal('edit', id, source); // 저장된 내용으로 다시 채움 (시트 다시 잠금)
+            else updateTroubleRegisterButtons();
+            alert('저장하지 않고 수정을 마쳤습니다.');
+        })
+        .catch(err => alert('수정을 마치지 못했습니다: ' + err.message))
+        .finally(() => { if (btnDone) btnDone.disabled = false; });
 }

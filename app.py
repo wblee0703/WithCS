@@ -1792,7 +1792,7 @@ def api_get_equipment_list():
                 'building': eq.building or '',
                 'floor': eq.floor or '',
                 'detail_loc': eq.detail_loc or '',
-                'delivery_date': eq.delivery_date or ''  # [추가] 기타 이슈 장비 선택 시 납품연도 자동 입력
+                'delivery_date': eq.delivery_date or ''  # [추가] 기타 이슈 장비 선택 시 납품일 자동 입력
             })
         return jsonify(result)
     except Exception as e:

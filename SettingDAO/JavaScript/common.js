@@ -7351,3 +7351,52 @@ window.setTrackingFlag = async function (site, equip, familyId, flag) {
 window.closeTrackingItem = function (site, equip, familyId) {
     return window.setTrackingFlag(site, equip, familyId, false);
 };
+
+/* --------------------------------------------------------------------------
+   [추가] 수정완료 선택 창 (Trouble 상세 정보 · Tracking 레포트 공용)
+   - [저장 후 수정완료] / [저장 안 하고 수정완료] / [취소]
+   - 결과: Promise<'save' | 'discard' | ''>  ('' = 취소)
+   -------------------------------------------------------------------------- */
+window.showEditDoneChoice = function (opts) {
+    const o = opts || {};
+    return new Promise(resolve => {
+        const old = document.getElementById('edit-done-choice-modal');
+        if (old) old.remove();
+        const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+        const msg = esc(o.message || '수정을 마칩니다.\n수정한 내용을 저장하시겠습니까?').replace(/\n/g, '<br>');
+        const wrap = document.createElement('div');
+        wrap.id = 'edit-done-choice-modal';
+        wrap.className = 'modal-overlay edit-done-choice';
+        wrap.style.zIndex = '100010'; // [수정] 레포트(20010)·Trouble 창 등 모든 창보다 위에
+        wrap.innerHTML = `
+            <div class="edc-box" role="dialog" aria-modal="true" aria-labelledby="edc-title">
+                <h3 id="edc-title">${esc(o.title || '수정완료')}</h3>
+                <p>${msg}</p>
+                <div class="edc-btns">
+                    <button type="button" class="edc-save" data-v="save">저장 후 완료</button>
+                    <button type="button" class="edc-discard" data-v="discard">저장 안 하고 완료</button>
+                    <button type="button" class="edc-cancel" data-v="">취소</button>
+                </div>
+            </div>`;
+        document.body.appendChild(wrap);
+        const done = (v) => {
+            document.removeEventListener('keydown', onKey, true);
+            wrap.remove();
+            resolve(v);
+        };
+        const onKey = (e) => {
+            if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(''); }
+        };
+        document.addEventListener('keydown', onKey, true);
+        wrap.addEventListener('click', (e) => {
+            if (e.target === wrap) { done(''); return; }
+            const b = e.target.closest('button[data-v]');
+            if (!b) return;
+            if (b.dataset.v === 'discard' && o.dirty
+                && !confirm('저장하지 않은 수정 내용은 모두 사라지고 마지막으로 저장한 내용으로 돌아갑니다.\n계속하시겠습니까?')) return;
+            done(b.dataset.v);
+        });
+        const first = wrap.querySelector('.edc-save');
+        if (first) first.focus();
+    });
+};

@@ -851,6 +851,8 @@
         reportCtx.locked = locked;
         reportCtx.editing = editing;
         setReportLocked(locked);
+        const modalEl = document.getElementById('tracking-report-modal');
+        if (modalEl) modalEl.classList.toggle('tr-editing', editing); // [추가] 모바일: 수정 중에는 PDF·이미지 버튼 숨김 (CSS)
 
         const show = (id, on) => { const el = document.getElementById(id); if (el) el.style.display = on ? '' : 'none'; };
         const saveBtn = document.getElementById('btn-tracking-report-save');
@@ -944,9 +946,17 @@
         alert('지금부터 30분 동안 레포트를 수정할 수 있습니다. (그 동안은 일반 계정도 수정 가능)\n다 고친 뒤 [수정완료]를 누르면 저장되고 수정이 끝납니다.\n(30분이 지나면 자동으로 저장하고 수정을 마칩니다.)');
     }
 
+    // [수정] 직접 [수정완료]: 선택 창 [저장 후 수정완료] / [저장 안 하고 수정완료] / [취소]
     async function finishReportEdit(auto) {
         if (!reportCtx || !reportCtx.editing) return;
-        if (!auto && !confirm('수정한 내용을 저장하고 수정을 마칩니다.\n수정완료 하시겠습니까?')) return;
+        if (!auto) {
+            const message = '수정을 마칩니다.\n저장하지 않으면 마지막으로 저장한 내용으로 돌아갑니다.';
+            const choice = typeof window.showEditDoneChoice === 'function'
+                ? await window.showEditDoneChoice({ title: '수정완료', message, dirty: reportDirty })
+                : (confirm('수정한 내용을 저장하고 수정을 마칩니다.\n수정완료 하시겠습니까?') ? 'save' : '');
+            if (!choice || !reportCtx || !reportCtx.editing) return;
+            if (choice === 'discard') { await discardReportEdit(); return; }
+        }
         const doneBtn = document.getElementById('btn-tracking-report-edit-done');
         if (doneBtn) doneBtn.disabled = true;
         // 시간이 지나 서버가 저장을 거부하지 않도록 남은 시간이 있을 때 먼저 저장
@@ -959,6 +969,25 @@
         applyReportEditState();
         render();
         if (saved) showReportToast(auto ? '수정 시간(30분)이 지나 저장하고 수정을 마쳤습니다.' : '수정이 완료되었습니다.');
+    }
+
+    // [추가] 저장 안 하고 수정완료: 수정을 끝내고 마지막으로 저장한 레포트 내용으로 다시 표시
+    async function discardReportEdit() {
+        if (!reportCtx) return;
+        const doneBtn = document.getElementById('btn-tracking-report-edit-done');
+        if (doneBtn) doneBtn.disabled = true;
+        try {
+            await reportEditRequest('end'); // 서버의 저장된 레포트로 캐시도 갱신
+        } catch (e) {
+            if (doneBtn) doneBtn.disabled = false;
+            alert('수정을 마치지 못했습니다: ' + e.message);
+            return;
+        }
+        if (!reportCtx) return;
+        const { w, disp, mode, onSaved } = reportCtx;
+        openReportModal(w, disp, mode, onSaved); // 저장된 내용으로 다시 채움 (레포트 다시 잠금)
+        render();
+        showReportToast('저장하지 않고 수정을 마쳤습니다.');
     }
 
     function closeReportModalEdit() {

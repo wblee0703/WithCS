@@ -1929,3 +1929,89 @@ input[type="date"]::-webkit-datetime-edit-year {
     outline: none;
     box-shadow: none;
 }
+
+/* [추가] 수정완료 선택 창 (Trouble 상세 정보 · Tracking 레포트 공용) */
+.edit-done-choice {
+    display: flex;
+    position: fixed;
+    inset: 0;
+    z-index: 100010; /* [수정] 레포트(20010)·Trouble 창 등 모든 창보다 위에 */
+    align-items: center;
+    justify-content: center;
+    background: rgba(0, 0, 0, 0.6);
+    padding: 16px;
+    box-sizing: border-box;
+}
+
+.edit-done-choice .edc-box {
+    width: 100%;
+    max-width: 440px;
+    background: var(--c-surface);
+    color: var(--c-text);
+    border: 1px solid var(--c-border);
+    border-radius: 8px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+    padding: 22px 22px 18px;
+    box-sizing: border-box;
+    text-align: center;
+}
+
+.edit-done-choice h3 {
+    margin: 0 0 12px;
+    font-size: 16px;
+    font-weight: 600;
+    color: var(--c-text-strong, var(--c-heading));
+}
+
+.edit-done-choice p {
+    margin: 0 0 20px;
+    font-size: 14px;
+    line-height: 1.55;
+    color: var(--c-text-muted);
+}
+
+.edit-done-choice .edc-btns {
+    display: flex;
+    gap: 8px;
+    justify-content: center;
+    flex-wrap: wrap;
+}
+
+.edit-done-choice .edc-btns button {
+    padding: 8px 14px;
+    font-size: 14px;
+    border-radius: 6px;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.edit-done-choice .edc-save {
+    background: #238636;
+    color: #ffffff;
+    border: 1px solid #238636;
+    font-weight: bold;
+}
+
+.edit-done-choice .edc-discard {
+    background: transparent;
+    color: #f0883e;
+    border: 1px solid #f0883e;
+}
+
+.edit-done-choice .edc-cancel {
+    background: var(--c-border);
+    color: var(--c-text-2, var(--c-text));
+    border: 1px solid var(--c-border);
+}
+
+/* 모바일: 버튼을 위아래로 */
+@media (max-width: 480px) {
+    .edit-done-choice .edc-btns {
+        flex-direction: column;
+    }
+
+    .edit-done-choice .edc-btns button {
+        width: 100%;
+        padding: 10px 14px;
+    }
+}
