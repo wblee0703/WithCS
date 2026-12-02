@@ -440,15 +440,23 @@
     }
 
     /* 드롭다운은 1줄에 2개씩, 검색창 + 버튼은 마지막 줄 */
-    /* [추가] 모바일: 검색 목록은 드롭다운 너비에 맞추고 긴 이름은 줄바꿈 (화면 밖으로 나가지 않게) */
-    .ss-panel {
+    /* [수정] 모바일: 검색 목록은 드롭다운 너비에 고정, 긴 이름은 한 줄로 두고 넘치면 줄임표시(…) */
+    .ss-wrap {
+        min-width: 0;
+    }
+
+    .ss-panel,
+    .ss-wrap[data-for] .ss-panel {
         width: 100%;
-        max-width: none;
+        min-width: 0;
+        max-width: 100%;
     }
 
     .ss-item {
-        white-space: normal;
-        word-break: break-all;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        word-break: normal;
     }
 
     .trouble-filters select.input-dark,

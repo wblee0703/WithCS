@@ -803,7 +803,7 @@ function setupTroubleEvents() {
     if (imageInput) {
         imageInput.addEventListener('change', function () {
             const files = Array.from(this.files || []);
-            if (files.length) addSheetImageFiles(files, getAttachImageList());
+            if (files.length) addSheetImageFiles(files, getAttachImageList(), getSheetCaretFor('attach')); // [수정] 커서 위치에
             this.value = '';
         });
     }
@@ -1505,6 +1505,9 @@ function fillTroubleSheet(t) {
         el.value = Object.prototype.hasOwnProperty.call(saved, key) ? (saved[key] || '') : (auto[key] || '');
     });
     renderConsultRows(Array.isArray(saved.consults) ? saved.consults : []);
+    // [추가] 글 사이 이미지 위치 (이미지는 loadTroubleImages()에서 받은 뒤 이 위치에 배치)
+    sheetImagePosStash = (saved.image_pos && typeof saved.image_pos === 'object') ? saved.image_pos : {};
+    sheetImageWidthStash = (saved.image_w && typeof saved.image_w === 'object') ? saved.image_w : {}; // [추가] 이미지 크기
     renderSheetImages({}); // 이미지는 loadTroubleImages()에서 1건만 따로 불러옴
     const modal = document.getElementById('trouble-detail-modal');
     if (modal) modal.dataset.attachMigrated = saved.attach_migrated ? '1' : '';
@@ -1659,13 +1662,24 @@ function buildTroubleExportNode() {
     const cloneFields = clone.querySelectorAll('input, textarea');
     cloneFields.forEach((el, idx) => {
         const s = srcFields[idx];
-        if (!s || s.type === 'file' || s.type === 'hidden') { el.remove(); return; }
-        let v = s.value || '';
+        if (!s || s.type === 'file' || s.type === 'hidden' || s.classList.contains('ts-ce-src')) { el.remove(); return; } // 숨긴 원래 칸은 입력창으로 출력
+        // (글·이미지 칸은 숨긴 원래 칸 대신 입력창을 아래에서 출력용으로 바꿈)
+        let v = (s.tagName === 'TEXTAREA' ? nativeTextValue(s) : s.value) || '';
         if (s.type === 'datetime-local') v = v.replace('T', ' ');
         const d = document.createElement('div');
         d.className = 'ts-static' + (el.classList.contains('ts-center') ? ' ts-center' : '');
         d.textContent = v;
         el.replaceWith(d);
+    });
+    // [추가] 글·이미지 입력창 -> 출력용 (글과 이미지 순서 그대로)
+    clone.querySelectorAll('.ts-ce').forEach(ce => {
+        ce.removeAttribute('contenteditable');
+        ce.removeAttribute('style');
+        ce.className = 'ts-static ts-ce-static';
+        ce.querySelectorAll('[contenteditable]').forEach(x => x.removeAttribute('contenteditable'));
+        ce.querySelectorAll('.ts-img-selected, .ts-img-resizing').forEach(x => x.classList.remove('ts-img-selected', 'ts-img-resizing'));
+        const last = ce.lastChild;
+        if (last && last.nodeName === 'BR') last.remove(); // 빈 줄 표시용
     });
     // 출력하지 않는 요소 (버튼·안내·삭제 칸)
     clone.querySelectorAll('.ts-no-print, .ts-attach-empty, .ts-img-del, col.ts-col-del, button').forEach(e => e.remove());
@@ -2025,6 +2039,8 @@ function collectTroubleSheet() {
         if (row.date || row.target || row.content) out.consults.push(row);
     });
     out.images = collectSheetImages();
+    out.image_pos = collectSheetImagePositions(); // [추가] 글 사이 이미지 위치
+    out.image_w = collectSheetImageWidths(); // [추가] 이미지 크기
     out.attach_migrated = true; // 예전 사진 첨부(image_data)를 첨부 자료로 옮겨 저장했음 표시
     return out;
 }
@@ -2056,24 +2072,550 @@ function getSheetImageMax(list) {
     return (list && list.dataset.imgKey === 'attach') ? SHEET_IMG_MAX_ATTACH : SHEET_IMG_MAX_PER_FIELD;
 }
 
-function getAttachImageList() {
-    ensureSheetImageLists();
-    return document.querySelector('#trouble-sheet .ts-img-list[data-img-key="attach"]');
+function getSheetEditor(key) {
+    return document.querySelector(`#trouble-sheet .ts-ce[data-img-key="${key}"]`);
 }
 
-// 이미지 붙여넣기가 가능한 칸마다 이미지 목록 영역을 만들어 둠 (2번·3번 구간)
+function getAttachImageList() {
+    ensureSheetImageLists();
+    return getSheetEditor('attach');
+}
+
+/* --------------------------------------------------------------------------
+   [수정] 글 사이 이미지 넣기 (한 입력창 안에서 커서 위치에 이미지)
+   - 이미지 칸은 글과 이미지를 함께 넣는 입력창(.ts-ce, contenteditable)으로 표시
+   - 원래 textarea 는 숨겨 두고, value 는 입력창의 글 전체를 읽고 쓰도록 바꿔 둠
+     (기존 코드에서 칸 값을 읽고 넣는 부분은 그대로 동작, 다른 화면에서 쓰는 글 값도 그대로)
+   - 이미지 위치는 글자 위치(앞쪽 글자 수)로 저장 (sheet_data.image_pos), 위치가 없으면 맨 아래
+   -------------------------------------------------------------------------- */
+const NATIVE_TEXTAREA_VALUE = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value');
+function nativeTextValue(el) { return NATIVE_TEXTAREA_VALUE.get.call(el); }
+
+let sheetImagePosStash = {};   // 불러온 시트의 이미지 위치 (fillTroubleSheet 에서 받아 둠)
+let sheetImageWidthStash = {}; // [추가] 불러온 시트의 이미지 크기 (칸 너비 대비 %, 없으면 원본 크기)
+let lastSheetCaret = null;     // 마지막 커서 위치 { key, pos, before }
+
+function isSheetMobile() {
+    return window.matchMedia && window.matchMedia('(max-width: 950px)').matches;
+}
+
+// 이미지를 넣을 수 있는 칸마다 입력창을 만들어 둠 (2번·3번 구간, 첨부 자료)
 function ensureSheetImageLists() {
-    document.querySelectorAll('#trouble-sheet .ts-img-enabled textarea').forEach(t => {
+    document.querySelectorAll('#trouble-sheet .ts-img-enabled textarea:not(.ts-ce-src)').forEach(t => {
         const key = getSheetImageKey(t);
         if (!key) return;
-        let list = t.parentNode.querySelector(`.ts-img-list[data-img-key="${key}"]`);
-        if (!list) {
-            list = document.createElement('div');
-            list.className = 'ts-img-list';
-            list.dataset.imgKey = key;
-            t.insertAdjacentElement('afterend', list);
-            if (!t.placeholder) t.placeholder = '내용 입력 · 캡처 이미지 첨부(PNG/JPG, 1MB 이하)'; // [수정] 입력 예시 문구
+        const initial = nativeTextValue(t);
+        const ce = document.createElement('div');
+        ce.className = 'ts-input ts-area ts-ce';
+        ce.contentEditable = isTroubleSheetLocked() ? 'false' : 'true';
+        ce.spellcheck = false;
+        ce.dataset.imgKey = key;
+        ce.dataset.placeholder = t.placeholder || '내용 입력 · 캡처 이미지 첨부(PNG/JPG, 1MB 이하)';
+        const rows = parseInt(t.getAttribute('rows') || '1', 10);
+        ce.style.minHeight = (Math.max(26, rows * 20 + 8) + 2) + 'px';
+        t.classList.add('ts-ce-src');
+        t.style.display = 'none';
+        t.insertAdjacentElement('afterend', ce);
+        t._ce = ce;
+        ce._src = t;
+        Object.defineProperty(t, 'value', {
+            configurable: true,
+            get() { return readSheetFlow(ce).text; },
+            set(v) { renderSheetFlow(ce, v == null ? '' : String(v), readSheetFlow(ce).imgs); }
+        });
+        renderSheetFlow(ce, initial, []);
+
+        // 줄바꿈은 글자(\n)로, 붙여넣은 글은 서식 없이
+        ce.addEventListener('beforeinput', (e) => {
+            if (e.inputType === 'insertParagraph' || e.inputType === 'insertLineBreak') {
+                e.preventDefault();
+                insertSheetPlainText('\n');
+            }
+        });
+        ce.addEventListener('input', () => updateSheetEditorEmpty(ce));
+
+        // [추가] 모바일: 칸마다 사진 파일 첨부 아이콘 버튼 (첨부 자료 페이지는 제목 줄 버튼 사용)
+        if (key !== 'attach' && t.parentNode && !t.parentNode.querySelector(`.ts-img-add[data-img-key="${key}"]`)) {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'ts-img-add ts-no-print';
+            btn.dataset.imgKey = key;
+            btn.title = '사진 파일 첨부 (PNG/JPG, 1MB 이하)';
+            btn.setAttribute('aria-label', '사진 파일 첨부');
+            btn.textContent = '📷';
+            t.parentNode.classList.add('ts-img-cell');
+            t.parentNode.appendChild(btn);
         }
+    });
+}
+
+// 잠금(등록 후 [수정] 전)에 맞춰 입력창 편집 가능 여부
+function syncSheetEditorsLock() {
+    const locked = isTroubleSheetLocked();
+    document.querySelectorAll('#trouble-sheet .ts-ce').forEach(ce => { ce.contentEditable = locked ? 'false' : 'true'; });
+}
+
+function updateSheetEditorEmpty(ce) {
+    ce.classList.toggle('ts-ce-empty', !ce.querySelector('.ts-img-item') && !readSheetFlow(ce).text);
+}
+
+function insertSheetPlainText(text) {
+    if (document.execCommand && document.execCommand('insertText', false, text)) return;
+    const sel = window.getSelection();
+    if (!sel || !sel.rangeCount) return;
+    const r = sel.getRangeAt(0);
+    r.deleteContents();
+    const node = document.createTextNode(text);
+    r.insertNode(node);
+    r.setStartAfter(node);
+    r.collapse(true);
+    sel.removeAllRanges();
+    sel.addRange(r);
+}
+
+// 입력창(또는 그 일부) 안의 글과 이미지 위치 읽기
+// stripTail: 맨 끝 <br>(빈 줄 표시용)은 글자로 치지 않음
+function extractSheetFlow(root, stripTail) {
+    let text = '';
+    const imgs = [];
+    let tailBr = false;
+    const walk = (node) => {
+        Array.from(node.childNodes).forEach(ch => {
+            if (ch.nodeType === 3) {
+                const d = ch.data.replace(/ /g, ' ').replace(/​/g, '');
+                if (d) { text += d; tailBr = false; }
+            } else if (ch.nodeType === 1) {
+                if (ch.classList.contains('ts-img-item')) {
+                    const img = ch.querySelector('img');
+                    if (img) imgs.push({ src: img.getAttribute('src'), pos: text.length, w: ch.dataset.w ? Number(ch.dataset.w) : null });
+                    tailBr = false;
+                } else if (ch.tagName === 'BR') {
+                    text += '\n';
+                    tailBr = true;
+                } else {
+                    // 다른 프로그램에서 붙여넣은 문단(div·p 등)은 줄바꿈으로
+                    if (/^(DIV|P|LI|H[1-6]|TR)$/.test(ch.tagName) && text && !text.endsWith('\n')) { text += '\n'; tailBr = false; }
+                    walk(ch);
+                }
+            }
+        });
+    };
+    walk(root);
+    if (stripTail && tailBr) text = text.slice(0, -1);
+    imgs.forEach(x => { if (x.pos > text.length) x.pos = text.length; });
+    return { text, imgs };
+}
+
+function readSheetFlow(ce) {
+    return extractSheetFlow(ce, true);
+}
+
+function setSheetImageWidth(item, w) {
+    const v = Number(w);
+    if (w != null && Number.isFinite(v) && v > 0) {
+        const pct = Math.max(5, Math.min(100, Math.round(v * 10) / 10));
+        item.dataset.w = String(pct);
+        item.style.width = pct + '%';
+        item.classList.add('ts-img-sized');
+    } else {
+        delete item.dataset.w;
+        item.style.width = '';
+        item.classList.remove('ts-img-sized');
+    }
+}
+
+function buildSheetImageItem(dataUrl, w) {
+    const item = document.createElement('div');
+    item.className = 'ts-img-item';
+    item.contentEditable = 'false';
+    const img = document.createElement('img');
+    img.src = dataUrl;
+    img.alt = '첨부 이미지';
+    img.draggable = false;
+    item.appendChild(img);
+    setSheetImageWidth(item, w);
+    // [추가] 크기 조절 손잡이 (네 모서리, 가로·세로 비율 유지)
+    ['nw', 'ne', 'sw', 'se'].forEach(dir => {
+        const h = document.createElement('span');
+        h.className = `ts-img-handle ts-img-handle-${dir} ts-no-print`;
+        h.dataset.dir = dir;
+        item.appendChild(h);
+    });
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.className = 'ts-img-del ts-no-print';
+    del.title = '이미지 삭제';
+    del.textContent = '✕';
+    del.addEventListener('click', () => {
+        if (!confirm('이 이미지를 삭제하시겠습니까?')) return;
+        const ce = item.closest('.ts-ce');
+        item.remove();
+        if (ce) {
+            const st = readSheetFlow(ce); // 빈 줄 표시 등 다시 정리
+            renderSheetFlow(ce, st.text, st.imgs);
+        }
+        setTroubleDirty(true);
+    });
+    item.appendChild(del);
+    return item;
+}
+
+// 글 + 이미지 위치로 입력창 다시 그리기. focusIdx: 이 이미지 요소를 돌려줌 (커서를 그 뒤로)
+function renderSheetFlow(ce, text, imgs, focusIdx) {
+    const sorted = imgs
+        .map((x, i) => ({ src: x.src, w: x.w, pos: Math.max(0, Math.min(text.length, Math.floor(Number(x.pos)) || 0)), i }))
+        .sort((a, b) => a.pos - b.pos || a.i - b.i);
+    ce.innerHTML = '';
+    let cursor = 0;
+    let hitItem = null;
+    sorted.forEach(x => {
+        if (x.pos > cursor) ce.appendChild(document.createTextNode(text.slice(cursor, x.pos)));
+        cursor = x.pos;
+        const item = buildSheetImageItem(x.src, x.w);
+        ce.appendChild(item);
+        if (x.i === focusIdx) hitItem = item;
+    });
+    if (cursor < text.length) ce.appendChild(document.createTextNode(text.slice(cursor)));
+    // 끝이 줄바꿈이거나 이미지면 그 뒤에 커서를 둘 수 있도록 빈 줄 표시
+    const last = ce.lastChild;
+    if (last && (text.endsWith('\n') || (last.classList && last.classList.contains('ts-img-item')))) {
+        ce.appendChild(document.createElement('br'));
+    }
+    updateSheetEditorEmpty(ce);
+    return hitItem;
+}
+
+// 지금 커서 위치 (입력창 안이면 { key, pos, before })
+function getSheetCaretInfo(ce) {
+    const sel = window.getSelection();
+    if (!ce || !sel || !sel.rangeCount) return null;
+    const r = sel.getRangeAt(0);
+    return sheetCaretInfoAt(ce, r.startContainer, r.startOffset);
+}
+
+// 입력창 안 한 지점(node, offset)의 글자 위치·앞쪽 이미지 수
+function sheetCaretInfoAt(ce, node, offset) {
+    if (!ce || !node || !ce.contains(node)) return null;
+    const pre = document.createRange();
+    pre.selectNodeContents(ce);
+    try { pre.setEnd(node, offset); } catch (err) { return null; }
+    const st = extractSheetFlow(pre.cloneContents(), false);
+    return { key: ce.dataset.imgKey, pos: st.text.length, before: st.imgs.length };
+}
+
+/* [추가] 이미지 끌어서 옮기기
+   - PC: 이미지를 마우스로 끌면 이동 (같은 칸 안 다른 위치 / 다른 칸)
+   - 모바일: 이미지를 잠깐 꾹 누른 뒤 끌기 (그냥 끌면 화면 스크롤)
+   - 놓을 위치는 파란 세로줄로 표시, 크기(%)는 그대로 유지 */
+function sheetRangeFromPoint(x, y) {
+    if (document.caretRangeFromPoint) return document.caretRangeFromPoint(x, y);
+    if (document.caretPositionFromPoint) {
+        const p = document.caretPositionFromPoint(x, y);
+        if (!p) return null;
+        const r = document.createRange();
+        r.setStart(p.offsetNode, p.offset);
+        r.collapse(true);
+        return r;
+    }
+    return null;
+}
+
+// 놓을 위치 찾기: { ce, node, offset }
+function sheetDropAt(x, y, dragItem) {
+    const el = document.elementFromPoint(x, y);
+    const ce = el && el.closest ? el.closest('#trouble-sheet .ts-ce') : null;
+    if (!ce) return null;
+    const r = document.createRange();
+    const overItem = el.closest('.ts-img-item');
+    if (overItem) {
+        // 이미지 위: 위쪽 절반이면 그 앞, 아래쪽 절반이면 그 뒤
+        const rect = overItem.getBoundingClientRect();
+        if (y < rect.top + rect.height / 2) r.setStartBefore(overItem); else r.setStartAfter(overItem);
+    } else {
+        const cr = sheetRangeFromPoint(x, y);
+        const cnode = cr && cr.startContainer;
+        const cel = cnode && (cnode.nodeType === 1 ? cnode : cnode.parentElement);
+        if (cr && ce.contains(cnode) && !(cel && cel.closest('.ts-img-item'))) {
+            r.setStart(cnode, cr.startOffset);
+        } else if (cel && ce.contains(cel) && cel.closest('.ts-img-item')) {
+            r.setStartAfter(cel.closest('.ts-img-item'));
+        } else {
+            r.selectNodeContents(ce);
+            r.collapse(false); // 칸 빈 곳: 맨 끝
+        }
+    }
+    r.collapse(true);
+    if (dragItem && dragItem.contains(r.startContainer)) return null;
+    return { ce, node: r.startContainer, offset: r.startOffset };
+}
+
+// 놓을 위치 표시용 좌표 (잠깐 넣었다 빼는 표시용 글자로 위치 계산)
+function sheetDropRect(drop) {
+    const r = document.createRange();
+    r.setStart(drop.node, drop.offset);
+    r.collapse(true);
+    const probe = document.createElement('span');
+    probe.textContent = '​';
+    r.insertNode(probe);
+    const rect = probe.getBoundingClientRect();
+    const parent = probe.parentNode;
+    probe.remove();
+    if (parent) parent.normalize();
+    return rect;
+}
+
+function moveSheetImage(item, tce, at) {
+    const sce = item.closest('.ts-ce');
+    if (!sce || !tce || !at) return;
+    const idx = Array.from(sce.querySelectorAll('.ts-img-item')).indexOf(item);
+    if (idx < 0) return;
+    let el = null;
+    if (sce === tce) {
+        const st = readSheetFlow(sce);
+        const moved = st.imgs.splice(idx, 1)[0];
+        const before = Math.max(0, Math.min(st.imgs.length, at.before > idx ? at.before - 1 : at.before));
+        moved.pos = Math.max(0, Math.min(st.text.length, at.pos));
+        st.imgs.splice(before, 0, moved);
+        el = renderSheetFlow(sce, st.text, st.imgs, before);
+    } else {
+        const max = getSheetImageMax(tce);
+        if (tce.querySelectorAll('.ts-img-item').length >= max) {
+            alert(`이미지는 이 영역에 최대 ${max}장까지 넣을 수 있습니다.`);
+            return;
+        }
+        const s1 = readSheetFlow(sce);
+        const moved = s1.imgs.splice(idx, 1)[0];
+        renderSheetFlow(sce, s1.text, s1.imgs);
+        const s2 = readSheetFlow(tce);
+        const before = Math.max(0, Math.min(s2.imgs.length, at.before));
+        moved.pos = Math.max(0, Math.min(s2.text.length, at.pos));
+        s2.imgs.splice(before, 0, moved);
+        el = renderSheetFlow(tce, s2.text, s2.imgs, before);
+    }
+    if (el) el.classList.add('ts-img-selected');
+    setTroubleDirty(true);
+}
+
+function setupSheetImageMove(sheet) {
+    let mv = null;
+    const scroller = sheet.closest('.ts-body') || sheet.parentNode;
+
+    const cleanup = () => {
+        if (!mv) return;
+        clearTimeout(mv.timer);
+        if (mv.ghost) mv.ghost.remove();
+        if (mv.marker) mv.marker.remove();
+        mv.item.classList.remove('ts-img-moving');
+        document.body.classList.remove('ts-img-dragging');
+        mv = null;
+    };
+    const update = (x, y) => {
+        mv.lx = x;
+        mv.ly = y;
+        if (!mv.active) return;
+        mv.ghost.style.left = (x + 10) + 'px';
+        mv.ghost.style.top = (y + 10) + 'px';
+        // 창 위·아래 끝 근처면 자동 스크롤
+        if (scroller) {
+            const sr = scroller.getBoundingClientRect();
+            if (y < sr.top + 40) scroller.scrollTop -= 12;
+            else if (y > sr.bottom - 40) scroller.scrollTop += 12;
+        }
+        const drop = sheetDropAt(x, y, mv.item);
+        mv.drop = drop;
+        if (!drop) { mv.marker.style.display = 'none'; return; }
+        const rect = sheetDropRect(drop);
+        const ceRect = drop.ce.getBoundingClientRect();
+        mv.marker.style.display = 'block';
+        mv.marker.style.left = ((rect.height ? rect.left : ceRect.left + 8) - 1) + 'px';
+        mv.marker.style.top = (rect.height ? rect.top : ceRect.top + 4) + 'px';
+        mv.marker.style.height = Math.max(18, rect.height || 20) + 'px';
+    };
+    const start = () => {
+        if (!mv || mv.active) return;
+        mv.active = true;
+        mv.item.classList.add('ts-img-moving');
+        document.body.classList.add('ts-img-dragging');
+        const img = mv.item.querySelector('img');
+        const g = document.createElement('img');
+        g.className = 'ts-drag-ghost';
+        g.src = img ? img.getAttribute('src') : '';
+        g.style.width = Math.min(mv.item.getBoundingClientRect().width, 180) + 'px';
+        document.body.appendChild(g);
+        mv.ghost = g;
+        const m = document.createElement('div');
+        m.className = 'ts-drop-marker';
+        m.style.display = 'none';
+        document.body.appendChild(m);
+        mv.marker = m;
+        if (mv.touch && navigator.vibrate) { try { navigator.vibrate(15); } catch (e) { } }
+        update(mv.lx, mv.ly);
+    };
+
+    sheet.addEventListener('pointerdown', (e) => {
+        const item = e.target.closest ? e.target.closest('.ts-ce .ts-img-item') : null;
+        if (!item || isTroubleSheetLocked() || e.target.closest('.ts-img-handle, .ts-img-del')) return;
+        if (e.pointerType === 'mouse' && e.button !== 0) return;
+        cleanup();
+        const touch = e.pointerType !== 'mouse';
+        if (!touch) e.preventDefault(); // 마우스: 글 선택·커서 이동 대신 이미지 끌기
+        mv = { item, id: e.pointerId, x: e.clientX, y: e.clientY, lx: e.clientX, ly: e.clientY, touch, active: false };
+        if (touch) mv.timer = setTimeout(start, 350); // 모바일: 꾹 누르면 끌기 시작
+    });
+    document.addEventListener('pointermove', (e) => {
+        if (!mv || e.pointerId !== mv.id) return;
+        if (!mv.active) {
+            const dist = Math.hypot(e.clientX - mv.x, e.clientY - mv.y);
+            if (mv.touch) { if (dist > 10) cleanup(); return; } // 꾹 누르기 전에 움직이면 스크롤
+            if (dist < 5) return;
+            mv.lx = e.clientX;
+            mv.ly = e.clientY;
+            start();
+            return;
+        }
+        e.preventDefault();
+        update(e.clientX, e.clientY);
+    });
+    document.addEventListener('pointerup', (e) => {
+        if (!mv || e.pointerId !== mv.id) return;
+        if (!mv.active) { cleanup(); return; }
+        const drop = sheetDropAt(e.clientX, e.clientY, mv.item) || mv.drop;
+        const item = mv.item;
+        cleanup();
+        if (drop) moveSheetImage(item, drop.ce, sheetCaretInfoAt(drop.ce, drop.node, drop.offset));
+    });
+    document.addEventListener('pointercancel', (e) => { if (mv && e.pointerId === mv.id) cleanup(); });
+    // 끄는 중에는 화면 스크롤·길게 누르기 메뉴·기본 끌기 막기
+    document.addEventListener('touchmove', (e) => { if (mv && mv.active) e.preventDefault(); }, { passive: false });
+    sheet.addEventListener('contextmenu', (e) => { if (e.target.closest && e.target.closest('.ts-ce .ts-img-item')) e.preventDefault(); });
+    sheet.addEventListener('dragstart', (e) => { if (e.target.closest && e.target.closest('.ts-ce')) e.preventDefault(); });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && mv && mv.active) cleanup(); });
+}
+
+function placeCaretAfter(node) {
+    const sel = window.getSelection();
+    if (!sel) return;
+    const r = document.createRange();
+    r.setStartAfter(node);
+    r.collapse(true);
+    sel.removeAllRanges();
+    sel.addRange(r);
+}
+
+// 커서 위치(at)에 이미지 넣기 (at 이 없으면 맨 아래)
+function insertSheetImages(ce, srcs, at) {
+    if (!ce || !srcs.length) return;
+    const st = readSheetFlow(ce);
+    let caretAbs = st.text.length;
+    let before = st.imgs.length;
+    if (at && at.key === ce.dataset.imgKey) {
+        caretAbs = Math.max(0, Math.min(st.text.length, at.pos));
+        before = Math.max(0, Math.min(st.imgs.length, at.before));
+    }
+    const added = srcs.map(src => ({ src, pos: caretAbs, w: null }));
+    const imgs = st.imgs.slice(0, before).concat(added, st.imgs.slice(before));
+    const item = renderSheetFlow(ce, st.text, imgs, before + added.length - 1);
+    lastSheetCaret = { key: ce.dataset.imgKey, pos: caretAbs, before: before + added.length }; // 이어서 넣으면 방금 넣은 이미지 뒤에
+    if (item && !isSheetMobile()) {
+        ce.focus();
+        placeCaretAfter(item);
+    }
+    setTroubleDirty(true);
+}
+
+// 커서 위치 기억 (사진 첨부 버튼을 누르면 입력창에서 커서가 빠지므로)
+function rememberSheetCaret() {
+    const sel = window.getSelection();
+    if (!sel || !sel.rangeCount) return;
+    const node = sel.getRangeAt(0).startContainer;
+    const el = node && (node.nodeType === 1 ? node : node.parentElement);
+    const ce = el && el.closest ? el.closest('#trouble-sheet .ts-ce') : null;
+    if (!ce) return;
+    const info = getSheetCaretInfo(ce);
+    if (info) lastSheetCaret = info;
+}
+
+function getSheetCaretFor(key) {
+    return (lastSheetCaret && lastSheetCaret.key === key) ? lastSheetCaret : null;
+}
+
+// [추가] 모바일: 칸별 사진 파일 첨부 (숨긴 파일 선택 칸 하나를 같이 사용)
+let sheetImageTargetKey = '';
+function setupSheetImageFileButtons(sheet) {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.id = 'trouble-field-image';
+    input.accept = '.jpg, .jpeg, .png, image/png, image/jpeg';
+    input.multiple = true;
+    input.style.display = 'none';
+    sheet.parentNode.appendChild(input);
+
+    sheet.addEventListener('click', (e) => {
+        const btn = e.target.closest ? e.target.closest('.ts-img-add') : null;
+        if (!btn || isTroubleSheetLocked()) return;
+        sheetImageTargetKey = btn.dataset.imgKey || '';
+        input.click();
+    });
+    input.addEventListener('change', function () {
+        const files = Array.from(this.files || []);
+        this.value = '';
+        if (!files.length || !sheetImageTargetKey || isTroubleSheetLocked()) return;
+        ensureSheetImageLists();
+        const ce = getSheetEditor(sheetImageTargetKey);
+        if (ce) addSheetImageFiles(files, ce, getSheetCaretFor(sheetImageTargetKey));
+    });
+}
+
+/* [추가] 이미지 크기 조절 (파워포인트처럼: 이미지를 누르면 선택, 모서리 손잡이를 끌어 크기 변경)
+   - 크기는 칸 너비 대비 % 로 저장 (모바일·PDF에서도 같은 비율) */
+function setupSheetImageResize(sheet) {
+    const select = (item) => {
+        sheet.querySelectorAll('.ts-img-item.ts-img-selected').forEach(x => { if (x !== item) x.classList.remove('ts-img-selected'); });
+        if (item) item.classList.add('ts-img-selected');
+    };
+    document.addEventListener('pointerdown', (e) => {
+        const item = e.target.closest ? e.target.closest('#trouble-sheet .ts-img-item') : null;
+        if (!item || isTroubleSheetLocked()) { select(null); return; }
+        select(item);
+    });
+
+    let drag = null;
+    sheet.addEventListener('pointerdown', (e) => {
+        const h = e.target.closest ? e.target.closest('.ts-img-handle') : null;
+        if (!h || isTroubleSheetLocked()) return;
+        const item = h.closest('.ts-img-item');
+        const box = item && item.parentNode;
+        if (!box) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const cs = getComputedStyle(box);
+        const boxW = box.clientWidth - parseFloat(cs.paddingLeft || 0) - parseFloat(cs.paddingRight || 0);
+        drag = { item, h, dir: h.dataset.dir, x: e.clientX, w: item.getBoundingClientRect().width, boxW: Math.max(50, boxW) };
+        try { h.setPointerCapture(e.pointerId); } catch (err) { }
+        item.classList.add('ts-img-resizing');
+    });
+    sheet.addEventListener('pointermove', (e) => {
+        if (!drag) return;
+        e.preventDefault();
+        const dx = e.clientX - drag.x;
+        const sign = (drag.dir === 'nw' || drag.dir === 'sw') ? -1 : 1; // 왼쪽 손잡이는 왼쪽으로 끌면 커짐
+        const px = Math.max(40, Math.min(drag.boxW, drag.w + dx * sign));
+        setSheetImageWidth(drag.item, px / drag.boxW * 100);
+    });
+    const end = () => {
+        if (!drag) return;
+        drag.item.classList.remove('ts-img-resizing');
+        drag = null;
+        setTroubleDirty(true);
+    };
+    sheet.addEventListener('pointerup', end);
+    sheet.addEventListener('pointercancel', end);
+    // 이미지 더블클릭: 원본 크기로 되돌리기
+    sheet.addEventListener('dblclick', (e) => {
+        const item = e.target.closest ? e.target.closest('.ts-img-item') : null;
+        if (!item || isTroubleSheetLocked() || !item.dataset.w) return;
+        setSheetImageWidth(item, null);
+        setTroubleDirty(true);
     });
 }
 
@@ -2085,59 +2627,79 @@ function dataUrlBytes(dataUrl) {
 
 function getSheetImagesTotalBytes() {
     let total = 0;
-    document.querySelectorAll('#trouble-sheet .ts-img-item img').forEach(img => { total += dataUrlBytes(img.src); });
+    document.querySelectorAll('#trouble-sheet .ts-img-item img').forEach(img => { total += dataUrlBytes(img.getAttribute('src')); });
     return total;
 }
 
-function addSheetImage(list, dataUrl) {
-    const item = document.createElement('div');
-    item.className = 'ts-img-item';
-    const img = document.createElement('img');
-    img.src = dataUrl;
-    img.alt = '첨부 이미지';
-    const del = document.createElement('button');
-    del.type = 'button';
-    del.className = 'ts-img-del ts-no-print';
-    del.title = '이미지 삭제';
-    del.textContent = '✕';
-    del.addEventListener('click', () => {
-        if (confirm('이 이미지를 삭제하시겠습니까?')) {
-            item.remove();
-            setTroubleDirty(true);
-        }
-    });
-    item.appendChild(img);
-    item.appendChild(del);
-    list.appendChild(item);
+// 맨 아래에 이미지 1장 추가 (예전 사진 첨부 표시용)
+function addSheetImage(ce, dataUrl) {
+    if (!ce) return;
+    const st = readSheetFlow(ce);
+    st.imgs.push({ src: dataUrl, pos: st.text.length, w: null });
+    renderSheetFlow(ce, st.text, st.imgs);
 }
 
 function renderSheetImages(images) {
     ensureSheetImageLists();
-    document.querySelectorAll('#trouble-sheet .ts-img-list').forEach(list => {
-        list.innerHTML = '';
-        const arr = Array.isArray(images[list.dataset.imgKey]) ? images[list.dataset.imgKey] : [];
-        arr.forEach(src => {
-            if (typeof src === 'string' && /^data:image\/(png|jpeg);base64,/.test(src)) addSheetImage(list, src);
+    const posMap = sheetImagePosStash || {};
+    const wMap = sheetImageWidthStash || {};
+    document.querySelectorAll('#trouble-sheet .ts-ce').forEach(ce => {
+        const key = ce.dataset.imgKey;
+        const text = readSheetFlow(ce).text;
+        const arr = Array.isArray(images[key]) ? images[key] : [];
+        const pos = Array.isArray(posMap[key]) ? posMap[key] : [];
+        const ws = Array.isArray(wMap[key]) ? wMap[key] : [];
+        const imgs = [];
+        arr.forEach((src, i) => {
+            if (typeof src !== 'string' || !/^data:image\/(png|jpeg);base64,/.test(src)) return;
+            const p = pos[i] == null ? NaN : Number(pos[i]);
+            imgs.push({ src, pos: Number.isFinite(p) ? p : text.length, w: ws[i] == null ? null : Number(ws[i]) }); // 위치가 없으면 맨 아래 (예전 시트)
         });
+        renderSheetFlow(ce, text, imgs);
     });
 }
 
 function collectSheetImages() {
     const out = {};
-    document.querySelectorAll('#trouble-sheet .ts-img-list').forEach(list => {
-        const arr = Array.from(list.querySelectorAll('.ts-img-item img')).map(img => img.src);
-        if (arr.length) out[list.dataset.imgKey] = arr;
+    document.querySelectorAll('#trouble-sheet .ts-ce').forEach(ce => {
+        const arr = Array.from(ce.querySelectorAll('.ts-img-item img')).map(img => img.getAttribute('src'));
+        if (arr.length) out[ce.dataset.imgKey] = arr;
     });
     return out;
 }
 
-// 이미지 파일을 목록에 추가 (붙여넣기·사진 첨부 공통: 형식·용량·개수 제한)
-function addSheetImageFiles(files, list) {
-    if (!list) return;
-    setTroubleDirty(true); // [추가] 이미지 추가(붙여넣기·사진 첨부)
-    const max = getSheetImageMax(list);
-    let pendingCount = list.querySelectorAll('.ts-img-item').length;
+// [추가] 이미지 크기 (칸 너비 대비 %, 원본 크기는 null)
+function collectSheetImageWidths() {
+    const out = {};
+    document.querySelectorAll('#trouble-sheet .ts-ce').forEach(ce => {
+        const items = Array.from(ce.querySelectorAll('.ts-img-item'));
+        if (items.some(it => it.dataset.w)) out[ce.dataset.imgKey] = items.map(it => it.dataset.w ? Number(it.dataset.w) : null);
+    });
+    return out;
+}
+
+// [추가] 이미지 위치 (저장되는 글 기준 글자 위치, 시트 칸은 앞뒤 공백을 빼고 저장하므로 맞춰서)
+function collectSheetImagePositions() {
+    const out = {};
+    document.querySelectorAll('#trouble-sheet .ts-ce').forEach(ce => {
+        const st = readSheetFlow(ce);
+        if (!st.imgs.length) return;
+        const trimmed = !!(ce._src && ce._src.dataset.sheet);
+        const lead = trimmed ? st.text.length - st.text.trimStart().length : 0;
+        const len = trimmed ? st.text.trim().length : st.text.length;
+        out[ce.dataset.imgKey] = st.imgs.map(x => Math.max(0, Math.min(len, x.pos - lead)));
+    });
+    return out;
+}
+
+// 이미지 파일을 입력창에 추가 (붙여넣기·사진 첨부 공통: 형식·용량·개수 제한)
+// at: 넣을 커서 위치 { key, pos, before } (없으면 맨 아래)
+function addSheetImageFiles(files, ce, at) {
+    if (!ce) return;
+    const max = getSheetImageMax(ce);
+    let pendingCount = ce.querySelectorAll('.ts-img-item').length;
     let pendingBytes = getSheetImagesTotalBytes();
+    const ok = [];
     for (const file of files) {
         if (!SHEET_IMG_TYPES.includes(file.type)) {
             alert('PNG 또는 JPG 이미지만 추가할 수 있습니다.');
@@ -2157,35 +2719,50 @@ function addSheetImageFiles(files, list) {
         }
         pendingCount += 1;
         pendingBytes += file.size;
-        const reader = new FileReader();
-        reader.onload = (evt) => {
-            if (list.querySelectorAll('.ts-img-item').length >= max) return;
-            addSheetImage(list, evt.target.result);
-        };
-        reader.readAsDataURL(file);
+        ok.push(file);
     }
+    if (!ok.length) return;
+    // 다 읽은 뒤 한 번에 커서 위치에 (선택한 순서대로)
+    Promise.all(ok.map(file => new Promise(resolve => {
+        const reader = new FileReader();
+        reader.onload = (evt) => resolve(evt.target.result);
+        reader.onerror = () => resolve('');
+        reader.readAsDataURL(file);
+    }))).then(srcs => {
+        const room = max - ce.querySelectorAll('.ts-img-item').length;
+        const valid = srcs.filter(Boolean).slice(0, Math.max(0, room));
+        if (valid.length) insertSheetImages(ce, valid, at);
+    });
 }
 
 function handleSheetImagePaste(e) {
     if (isTroubleSheetLocked()) return; // [추가] 등록된 Trouble은 수정 중일 때만
-    let textarea = e.target;
-    // 첨부 자료 페이지는 글 입력칸이 아닌 곳을 클릭한 상태에서도 붙여넣기 가능
-    if (!textarea || textarea.tagName !== 'TEXTAREA') {
-        const page = e.target && e.target.closest ? e.target.closest('.ts-page-attach') : null;
-        textarea = page ? page.querySelector('textarea[data-img-key="attach"]') : null;
+    const target = e.target && e.target.nodeType === 1 ? e.target : (e.target && e.target.parentElement);
+    let ce = target && target.closest ? target.closest('.ts-ce') : null;
+    let at = null;
+    if (ce) {
+        at = getSheetCaretInfo(ce); // [수정] 커서 위치에 이미지 넣기
+    } else {
+        // 첨부 자료 페이지는 입력창이 아닌 곳을 클릭한 상태에서도 붙여넣기 가능 (맨 아래)
+        const page = target && target.closest ? target.closest('.ts-page-attach') : null;
+        ce = page ? page.querySelector('.ts-ce[data-img-key="attach"]') : null;
     }
-    if (!textarea || !textarea.closest('#trouble-sheet .ts-img-enabled')) return;
+    if (!ce || !ce.closest('#trouble-sheet .ts-img-enabled')) return;
     const cd = e.clipboardData;
     if (!cd) return;
 
     const files = Array.from(cd.items || []).filter(it => it.kind === 'file').map(it => it.getAsFile()).filter(Boolean);
-    if (!files.length) return; // 이미지가 없으면 일반 텍스트 붙여넣기
-    // 엑셀·워드처럼 글자와 이미지가 함께 복사된 경우는 글자로 붙여넣기 (이미지는 캡처해서 붙여넣기)
     const text = cd.getData('text/plain');
-    if (text && text.trim() && e.target.tagName === 'TEXTAREA') return;
-
+    // 엑셀·워드처럼 글자와 이미지가 함께 복사된 경우, 이미지가 없는 경우는 글자로 (서식 없이)
+    if (!files.length || (text && text.trim() && target.closest('.ts-ce'))) {
+        if (target.closest('.ts-ce')) {
+            e.preventDefault();
+            if (text) insertSheetPlainText(text.replace(/\r\n?/g, '\n'));
+        }
+        return;
+    }
     e.preventDefault();
-    addSheetImageFiles(files, textarea.parentNode.querySelector('.ts-img-list'));
+    addSheetImageFiles(files, ce, at);
 }
 
 function buildConsultRow(row = {}) {
@@ -2233,7 +2810,13 @@ function setupTroubleSheetEvents() {
     const sheet = document.getElementById('trouble-sheet');
     if (sheet) {
         ensureSheetImageLists();
-        sheet.addEventListener('paste', handleSheetImagePaste); // [추가] 이상 현상 / 조치내용 칸 이미지 붙여넣기
+        setupSheetImageFileButtons(sheet); // [추가] 모바일: 칸별 사진 파일 첨부 버튼
+        sheet.addEventListener('paste', handleSheetImagePaste);
+        // [추가] 사진 첨부 버튼을 눌러도 마지막 커서 위치에 이미지가 들어가도록 기억
+        document.addEventListener('selectionchange', rememberSheetCaret);
+        ['keyup', 'click', 'input'].forEach(ev => sheet.addEventListener(ev, rememberSheetCaret));
+        setupSheetImageResize(sheet); // [추가] 이미지 크기 조절
+        setupSheetImageMove(sheet); // [추가] 이미지 끌어서 옮기기
         sheet.addEventListener('input', (e) => {
             if (e.target && e.target.tagName === 'TEXTAREA') adjustTextareaHeight(e.target);
         });
@@ -2436,24 +3019,50 @@ function prepareEtcEquipPicker(source) {
      이슈 내용(작업 내용), 발생 증상 / 발생 원인 / 조치내용(증상·원인·조치사항)
    -------------------------------------------------------------------------- */
 let equipWorkCache = null;
+let equipWorkCacheKey = null; // [추가] 불러온 작업일 기간 ('시작|종료')
 let equipWorkLoading = null;
+let equipWorkLoadingKey = null;
 
+function getEquipWorkDateRange() {
+    const v = (id) => ((document.getElementById(id) || {}).value || '').trim();
+    let from = v('tw-date-from');
+    let to = v('tw-date-to');
+    if (from && to && from > to) [from, to] = [to, from];
+    return { from, to, key: `${from}|${to}` };
+}
+
+// [수정] 작업일 기간이 바뀌면 서버에서 그 기간 작업을 다시 불러옴 (기간 없으면 최근순)
 function fetchEquipWorks() {
-    if (equipWorkCache) return Promise.resolve(equipWorkCache);
-    if (equipWorkLoading) return equipWorkLoading;
-    equipWorkLoading = fetch('/api/trouble/works')
+    const range = getEquipWorkDateRange();
+    if (equipWorkCache && equipWorkCacheKey === range.key) return Promise.resolve(equipWorkCache);
+    if (equipWorkLoading && equipWorkLoadingKey === range.key) return equipWorkLoading;
+    const params = new URLSearchParams();
+    if (range.from) params.set('date_from', range.from);
+    if (range.to) params.set('date_to', range.to);
+    const key = range.key;
+    const loading = fetch('/api/trouble/works' + (params.toString() ? `?${params}` : ''))
         .then(res => res.json())
         .then(json => {
             if (json.status !== 'success') throw new Error(json.message || '작업 목록 불러오기 실패');
-            equipWorkCache = (json.data || []).map(w => {
+            const data = (json.data || []).map(w => {
                 w._search = [w.site, w.model, w.model_abbr, w.cust_equip_name, w.serial, w.type, w.detail,
                     w.content, w.memo, w.symptom, w.cause, w.action, w.worker, w.date].join(' ').toLowerCase();
+                w._group = reportSiteGroupOf(w.site || '');
                 return w;
             });
-            return equipWorkCache;
+            // 그사이 기간을 다시 바꿨으면 지금 화면의 기간 결과만 남김
+            if (getEquipWorkDateRange().key === key) {
+                equipWorkCache = data;
+                equipWorkCacheKey = key;
+            }
+            return data;
         })
-        .finally(() => { equipWorkLoading = null; });
-    return equipWorkLoading;
+        .finally(() => {
+            if (equipWorkLoadingKey === key) { equipWorkLoading = null; equipWorkLoadingKey = null; }
+        });
+    equipWorkLoading = loading;
+    equipWorkLoadingKey = key;
+    return loading;
 }
 
 function equipWorkLabel(w) {
@@ -2462,7 +3071,7 @@ function equipWorkLabel(w) {
     return (name + sub) || '-';
 }
 
-// [추가] 작업 불러오기 필터 (사업장 → 모델 → 장비 순으로 좁혀짐, 작업 구분은 따로)
+// [추가] 작업 불러오기 필터 (작업 구분 → 사업장 → 모델 → 장비 순으로 좁혀짐)
 function equipWorkModel(w) {
     return w.model_abbr || w.model || '';
 }
@@ -2480,23 +3089,43 @@ function fillEquipWorkSelect(id, allLabel, items, keep) {
     sel.value = items.some(([v]) => v === keep) ? keep : '';
 }
 
-// level: 'site' 이면 전체 다시, 'model' 이면 장비 목록만 다시 (선택값은 목록에 있으면 유지)
-function renderEquipWorkFilters(level) {
+// [수정] 사업장 필터는 사업장 구분 기준 (Trouble 이력 관리 필터와 같음)
+function equipWorkSiteMatch(w, site) {
+    return !site || w._group === site || w.site === site;
+}
+
+// [수정] 작업 구분 → 사업장 → 모델 → 장비 순으로 좁혀짐 (앞에서 고른 값에 맞는 항목만 다음 목록에 표시)
+// level: 바뀐 필터 ('type' 이면 사업장부터, 'site' 이면 모델부터, 'model' 이면 장비만 다시 / 선택값은 목록에 있으면 유지)
+// autoSite: 창을 열 때 계정 사업장 구분을 기본 선택 (해당 작업이 없어도 선택해 둠)
+// autoType: 창을 열 때 작업 구분 기본 선택 (비정기)
+function renderEquipWorkFilters(level, autoSite, autoType) {
     const all = equipWorkCache || [];
     const keep = getEquipWorkFilter();
+    if (autoSite !== undefined) keep.site = autoSite;
+    if (autoType !== undefined) keep.type = autoType;
     const uniq = (arr) => Array.from(new Set(arr.filter(Boolean))).sort((a, b) => a.localeCompare(b, 'ko'));
-    if (level === 'site') {
-        fillEquipWorkSelect('tw-filter-site', '전체 사업장', uniq(all.map(w => w.site)).map(s => [s, s]), keep.site);
-        fillEquipWorkSelect('tw-filter-type', '전체 작업 구분', uniq(all.map(w => w.type)).map(s => [s, s]), keep.type);
-        const site = getEquipWorkFilter().site;
-        const bySite = all.filter(w => !site || w.site === site);
+    const cur = () => getEquipWorkFilter();
+
+    if (level === 'type') {
+        const types = uniq(all.map(w => w.type).concat(keep.type ? [keep.type] : []));
+        fillEquipWorkSelect('tw-filter-type', '전체 작업 구분', types.map(s => [s, s]), keep.type);
+        const type = cur().type;
+        const byType = all.filter(w => !type || w.type === type);
+        const groups = uniq(byType.map(w => w._group).concat(keep.site ? [keep.site] : []));
+        fillEquipWorkSelect('tw-filter-site', '전체 사업장', groups.map(s => [s, s]), keep.site);
+    }
+    if (level === 'type' || level === 'site') {
+        const f = cur();
+        const bySite = all.filter(w => (!f.type || w.type === f.type) && equipWorkSiteMatch(w, f.site));
         fillEquipWorkSelect('tw-filter-model', '전체 모델', uniq(bySite.map(equipWorkModel)).map(s => [s, s]), keep.model);
     }
-    const f = getEquipWorkFilter();
+    // 장비 목록 (사업장은 표시하지 않음)
+    const f = cur();
     const equips = new Map();
-    all.filter(w => w.equip_id && (!f.site || w.site === f.site) && (!f.model || equipWorkModel(w) === f.model))
+    all.filter(w => w.equip_id && (!f.type || w.type === f.type) && equipWorkSiteMatch(w, f.site)
+        && (!f.model || equipWorkModel(w) === f.model))
         .forEach(w => {
-            if (!equips.has(w.equip_id)) equips.set(w.equip_id, f.site ? equipWorkLabel(w) : `${w.site || '-'} · ${equipWorkLabel(w)}`);
+            if (!equips.has(w.equip_id)) equips.set(w.equip_id, equipWorkLabel(w));
         });
     const items = Array.from(equips.entries()).sort((a, b) => a[1].localeCompare(b[1], 'ko'));
     fillEquipWorkSelect('tw-filter-equip', '전체 장비', items, keep.equip);
@@ -2510,7 +3139,7 @@ function renderEquipWorkList() {
     const all = equipWorkCache || [];
     const words = String((searchEl && searchEl.value) || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
     const f = getEquipWorkFilter();
-    const filtered = all.filter(w => (!f.site || w.site === f.site)
+    const filtered = all.filter(w => equipWorkSiteMatch(w, f.site)
         && (!f.model || equipWorkModel(w) === f.model)
         && (!f.equip || w.equip_id === f.equip)
         && (!f.type || w.type === f.type)
@@ -2518,7 +3147,7 @@ function renderEquipWorkList() {
     const shown = filtered.slice(0, 200);
     if (countEl) {
         countEl.textContent = filtered.length > shown.length
-            ? `${filtered.length}건 중 최근 ${shown.length}건 표시 (검색어로 좁혀 주세요)`
+            ? `${filtered.length}건 중 최근 ${shown.length}건 표시 (검색어·작업일로 좁혀 주세요)`
             : `${filtered.length}건`;
     }
     if (!shown.length) {
@@ -2547,26 +3176,39 @@ function openEquipWorkPicker() {
     if (!picker) return;
     picker.style.display = 'flex';
     if (searchEl) searchEl.value = '';
-    ['tw-filter-site', 'tw-filter-model', 'tw-filter-equip', 'tw-filter-type'].forEach(id => {
+    ['tw-filter-site', 'tw-filter-model', 'tw-filter-equip', 'tw-filter-type', 'tw-date-from', 'tw-date-to'].forEach(id => {
         const el = document.getElementById(id);
         if (el) el.value = '';
     });
-    if (!equipWorkCache && listEl) listEl.innerHTML = '<div class="tw-empty">작업 목록을 불러오는 중입니다...</div>';
+    // [추가] 처음 열면 계정 사업장 구분 · 작업 구분 '비정기'로 자동 필터
+    reloadEquipWorks(getReportAccountSiteGroup(), true, '비정기');
+}
+
+// [추가] 작업 목록 불러오기 (작업일 기간이 바뀌었으면 서버에서 다시)
+function reloadEquipWorks(autoSite, focusSearch, autoType) {
+    const listEl = document.getElementById('tw-list');
+    const searchEl = document.getElementById('tw-search');
+    const key = getEquipWorkDateRange().key;
+    if (!(equipWorkCache && equipWorkCacheKey === key) && listEl) {
+        listEl.innerHTML = '<div class="tw-empty">작업 목록을 불러오는 중입니다...</div>';
+    }
     fetchEquipWorks()
         .then(() => {
-            renderEquipWorkFilters('site');
+            if (getEquipWorkDateRange().key !== key) return; // 그사이 기간이 바뀜
+            renderEquipWorkFilters('type', autoSite, autoType);
             renderEquipWorkList();
-            if (searchEl) searchEl.focus();
+            if (focusSearch && searchEl) searchEl.focus();
         })
         .catch(err => {
             console.error(err);
-            if (listEl) listEl.innerHTML = '<div class="tw-empty">작업 목록을 불러오지 못했습니다.</div>';
+            if (getEquipWorkDateRange().key === key && listEl) listEl.innerHTML = '<div class="tw-empty">작업 목록을 불러오지 못했습니다.</div>';
         });
 }
 
 function closeEquipWorkPicker() {
     const picker = document.getElementById('trouble-work-picker');
     if (picker) picker.style.display = 'none';
+    troubleSearchableSelects.forEach(x => x.close());
 }
 
 function applyEquipWork(w) {
@@ -2638,14 +3280,31 @@ function setupEquipWorkLoader() {
     document.getElementById('btn-close-work-picker').addEventListener('click', closeEquipWorkPicker);
     picker.addEventListener('click', (e) => { if (e.target === picker) closeEquipWorkPicker(); });
 
-    [['tw-filter-site', 'site'], ['tw-filter-model', 'model'], ['tw-filter-equip', ''], ['tw-filter-type', '']].forEach(([id, level]) => {
+    // [추가] 장비 선택: 검색 드롭다운 (목록 너비를 선택 칸에 고정, 긴 장비명은 …)
+    const equipPicker = makeSearchableSelect(document.getElementById('tw-filter-equip'), '장비명, Serial 검색...');
+    if (equipPicker) picker.addEventListener('click', () => equipPicker.close());
+
+    [['tw-filter-type', 'type'], ['tw-filter-site', 'site'], ['tw-filter-model', 'model'], ['tw-filter-equip', '']].forEach(([id, level]) => {
         const sel = document.getElementById(id);
         if (!sel) return;
         sel.addEventListener('change', () => {
-            if (level) renderEquipWorkFilters(level); // 사업장·모델이 바뀌면 아래 단계 목록 다시
+            if (level) renderEquipWorkFilters(level); // 작업 구분·사업장·모델이 바뀌면 다음 단계 목록 다시
             renderEquipWorkList();
         });
     });
+
+    // [추가] 작업일 기간 필터
+    ['tw-date-from', 'tw-date-to'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.addEventListener('change', () => reloadEquipWorks());
+    });
+    const dateClear = document.getElementById('tw-date-clear');
+    if (dateClear) {
+        dateClear.addEventListener('click', () => {
+            ['tw-date-from', 'tw-date-to'].forEach(id => { const el = document.getElementById(id); if (el) el.value = ''; });
+            reloadEquipWorks();
+        });
+    }
 
     const searchEl = document.getElementById('tw-search');
     let timer = null;
@@ -3217,6 +3876,7 @@ function setTroubleSheetLocked(locked) {
     // 첨부 파일 선택 칸은 시트 밖에 있을 수도 있어 따로 처리
     const fileInput = document.getElementById('trouble-modal-image');
     if (fileInput && !sheet.contains(fileInput)) fileInput.disabled = locked;
+    syncSheetEditorsLock(); // [추가] 글·이미지 입력창도 잠금
 }
 
 function formatTroubleEditRemain() {

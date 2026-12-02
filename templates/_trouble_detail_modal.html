@@ -43,12 +43,20 @@
                     <h4>장비 작업 불러오기 <span class="tw-sub">(운영관리 완료 작업)</span></h4>
                     <button type="button" id="btn-close-work-picker" class="btn-del-sm">✕</button>
                 </div>
-                <!-- [추가] 사업장 / 모델 / 장비 / 작업 구분 필터 -->
+                <!-- [추가] 작업일 기간 필터 -->
+                <div class="tw-date-row">
+                    <span class="tw-date-label">작업일</span>
+                    <input type="date" id="tw-date-from" class="input-dark" title="시작일">
+                    <span class="tw-date-sep">~</span>
+                    <input type="date" id="tw-date-to" class="input-dark" title="종료일">
+                    <button type="button" id="tw-date-clear" class="btn-gray-sm" title="기간 지우기">전체</button>
+                </div>
+                <!-- [수정] 작업 구분 / 사업장 / 모델 / 장비 필터 -->
                 <div class="tw-filter-row">
+                    <select id="tw-filter-type" class="input-dark"><option value="">전체 작업 구분</option></select>
                     <select id="tw-filter-site" class="input-dark"><option value="">전체 사업장</option></select>
                     <select id="tw-filter-model" class="input-dark"><option value="">전체 모델</option></select>
                     <select id="tw-filter-equip" class="input-dark"><option value="">전체 장비</option></select>
-                    <select id="tw-filter-type" class="input-dark"><option value="">전체 작업 구분</option></select>
                 </div>
                 <div class="tw-search-row">
                     <input type="text" id="tw-search" class="input-dark" placeholder="사업장, 장비명, Serial, 작업 구분, 내용, 작업자 검색..." autocomplete="off">

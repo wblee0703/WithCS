@@ -720,6 +720,44 @@ def normalize_sheet_data(val):
     if isinstance(val, dict):
         if 'images' in val:
             val['images'] = _clean_sheet_images(val.get('images'))
+        if 'image_pos' in val:
+            # [추가] 글 사이 이미지 위치 (칸별 글자 위치 숫자 목록, 이미지 수만큼만)
+            pos_in = val.get('image_pos')
+            imgs = val.get('images') if isinstance(val.get('images'), dict) else {}
+            pos_out = {}
+            if isinstance(pos_in, dict):
+                for key, arr in pos_in.items():
+                    key = str(key)[:50]
+                    if not isinstance(arr, list) or key not in imgs:
+                        continue
+                    nums = []
+                    for p in arr[:len(imgs[key])]:
+                        try:
+                            nums.append(max(0, int(p)))
+                        except (TypeError, ValueError):
+                            nums.append(None)
+                    pos_out[key] = nums
+            val['image_pos'] = pos_out
+        if 'image_w' in val:
+            # [추가] 이미지 크기 (칸 너비 대비 % 5~100, 원본 크기는 None, 이미지 수만큼만)
+            w_in = val.get('image_w')
+            imgs = val.get('images') if isinstance(val.get('images'), dict) else {}
+            w_out = {}
+            if isinstance(w_in, dict):
+                for key, arr in w_in.items():
+                    key = str(key)[:50]
+                    if not isinstance(arr, list) or key not in imgs:
+                        continue
+                    nums = []
+                    for w in arr[:len(imgs[key])]:
+                        try:
+                            fw = float(w) if w is not None else None
+                            ok = fw is not None and fw == fw and fw not in (float('inf'), float('-inf'))
+                            nums.append(max(5.0, min(100.0, round(fw, 1))) if ok else None)
+                        except (TypeError, ValueError):
+                            nums.append(None)
+                    w_out[key] = nums
+            val['image_w'] = w_out
         return json.dumps(val, ensure_ascii=False)
     return ''
 
@@ -6595,9 +6633,20 @@ def get_trouble_done_works():
     try:
         from sqlalchemy.orm import defer
         limit = max(50, min(int(request.args.get('limit', 1000) or 1000), 3000))
-        logs = LogItem.query.options(defer(LogItem.image_data)) \
-            .filter(db.func.coalesce(LogItem.status, '') != '작업예정') \
-            .order_by(LogItem.date.desc(), LogItem._unique_id.desc()).limit(limit).all()
+        # [추가] 작업일 기간 필터 (YYYY-MM-DD, 비우면 최근순 limit건)
+        date_re = re.compile(r'^\d{4}-\d{2}-\d{2}$')
+        date_from = str(request.args.get('date_from', '') or '').strip()
+        date_to = str(request.args.get('date_to', '') or '').strip()
+        q = LogItem.query.options(defer(LogItem.image_data)) \
+            .filter(db.func.coalesce(LogItem.status, '') != '작업예정')
+        day_col = db.func.substr(db.func.coalesce(LogItem.date, LogItem.scheduled_date, ''), 1, 10)
+        if date_re.match(date_from):
+            q = q.filter(day_col >= date_from)
+        if date_re.match(date_to):
+            q = q.filter(day_col <= date_to)
+        if date_re.match(date_from) or date_re.match(date_to):
+            limit = 3000
+        logs = q.order_by(LogItem.date.desc(), LogItem._unique_id.desc()).limit(limit).all()
         equips = {eq.id: eq for eq in Equipment.query.all()}
         try:
             abbr_map = {m.name: (m.abbr or m.name) for m in EquipmentModel.query.all()}

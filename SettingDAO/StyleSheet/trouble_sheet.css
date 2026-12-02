@@ -375,6 +375,156 @@
     max-width: 100%;
 }
 
+/* [추가] 이미지 크기 조절 (파워포인트처럼: 누르면 선택 테두리 + 네 모서리 손잡이) */
+.ts-img-item.ts-img-sized img {
+    width: 100%;
+}
+
+.ts-img-item.ts-img-selected,
+.ts-img-item.ts-img-resizing {
+    outline: 2px solid #4a90d9;
+    outline-offset: 1px;
+}
+
+.ts-img-handle {
+    display: none;
+    position: absolute;
+    width: 12px;
+    height: 12px;
+    background: #ffffff;
+    border: 2px solid #4a90d9;
+    border-radius: 2px;
+    box-sizing: border-box;
+    z-index: 2;
+    touch-action: none;
+}
+
+.ts-img-item.ts-img-selected .ts-img-handle,
+.ts-img-item.ts-img-resizing .ts-img-handle {
+    display: block;
+}
+
+.ts-img-handle-nw { left: -7px; top: -7px; cursor: nwse-resize; }
+.ts-img-handle-se { right: -7px; bottom: -7px; cursor: nwse-resize; }
+.ts-img-handle-ne { right: -7px; top: -7px; cursor: nesw-resize; }
+.ts-img-handle-sw { left: -7px; bottom: -7px; cursor: nesw-resize; }
+
+/* 모바일: 손가락으로 잡기 쉽게 크게 */
+@media (hover: none) {
+    .ts-img-handle {
+        width: 20px;
+        height: 20px;
+    }
+
+    .ts-img-handle-nw { left: -11px; top: -11px; }
+    .ts-img-handle-se { right: -11px; bottom: -11px; }
+    .ts-img-handle-ne { right: -11px; top: -11px; }
+    .ts-img-handle-sw { left: -11px; bottom: -11px; }
+}
+
+/* 삭제 버튼이 오른쪽 위 손잡이와 겹치지 않게 */
+.ts-img-item.ts-img-selected .ts-img-del {
+    top: 14px;
+    right: 14px;
+}
+
+#trouble-detail-modal.ts-locked #trouble-sheet .ts-img-handle {
+    display: none !important;
+}
+
+#trouble-detail-modal.ts-locked #trouble-sheet .ts-img-item {
+    outline: none;
+}
+
+/* [수정] 글·이미지 입력창: 한 칸 안에서 커서 위치에 이미지 */
+.ts-ce {
+    white-space: pre-wrap;
+    word-break: break-word;
+    overflow-wrap: anywhere;
+    cursor: text;
+    -webkit-user-select: text;
+    user-select: text;
+}
+
+.ts-ce.ts-ce-empty::before {
+    content: attr(data-placeholder);
+    color: #8c959f;
+    pointer-events: none;
+}
+
+.ts-ce .ts-img-item,
+.ts-ce-static .ts-img-item {
+    display: block;
+    width: fit-content;
+    max-width: 100%;
+    margin: 4px 0;
+    cursor: default;
+    white-space: normal;
+}
+
+.ts-ce .ts-img-item.ts-img-sized,
+.ts-ce-static .ts-img-item.ts-img-sized {
+    /* 크기를 정한 이미지는 style 의 % 너비 사용 */
+    max-width: 100%;
+}
+
+/* 첨부 자료 페이지는 이미지를 가운데 */
+.ts-page-attach .ts-ce .ts-img-item,
+.ts-page-attach .ts-ce-static .ts-img-item {
+    margin-left: auto;
+    margin-right: auto;
+}
+
+#trouble-detail-modal.ts-locked #trouble-sheet .ts-ce {
+    cursor: default;
+}
+
+/* [추가] 이미지 끌어서 옮기기 */
+.ts-ce .ts-img-item img {
+    cursor: move;
+    -webkit-touch-callout: none; /* 모바일 길게 누르기 메뉴 막기 */
+    -webkit-user-select: none;
+    user-select: none;
+}
+
+#trouble-detail-modal.ts-locked #trouble-sheet .ts-ce .ts-img-item img {
+    cursor: default;
+}
+
+.ts-img-item.ts-img-moving {
+    opacity: 0.35;
+}
+
+.ts-drag-ghost {
+    position: fixed;
+    z-index: 5000;
+    pointer-events: none;
+    opacity: 0.8;
+    border: 1px solid #4a90d9;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.3);
+    background: #fff;
+}
+
+.ts-drop-marker {
+    position: fixed;
+    z-index: 5001;
+    width: 3px;
+    background: #4a90d9;
+    border-radius: 2px;
+    pointer-events: none;
+}
+
+body.ts-img-dragging,
+body.ts-img-dragging * {
+    cursor: move !important;
+    -webkit-user-select: none !important;
+    user-select: none !important;
+}
+
+#trouble-detail-modal.ts-locked #trouble-sheet .ts-ce.ts-ce-empty::before {
+    content: none;
+}
+
 .ts-img-item img {
     display: block;
     max-width: 100%;
@@ -407,6 +557,48 @@
 @media (hover: none) {
     .ts-img-del {
         opacity: 1;
+    }
+}
+
+/* [추가] 칸별 사진 파일 첨부 아이콘 버튼 · 첨부 자료 [사진 첨부] 버튼: 모바일에서만 표시 */
+.ts-img-add {
+    display: none;
+}
+
+@media (min-width: 951px) {
+    .ts-title-attach .ts-title-btn {
+        display: none;
+    }
+}
+
+@media (max-width: 950px) {
+    .ts-img-cell {
+        position: relative;
+    }
+
+    .ts-img-cell > .ts-area {
+        padding-right: 36px;
+    }
+
+    .ts-img-add {
+        display: block;
+        position: absolute;
+        top: 4px;
+        right: 4px;
+        width: 28px;
+        height: 28px;
+        padding: 0;
+        border: 1px solid #c4cad3;
+        border-radius: 4px;
+        background: #f6f8fa;
+        font-size: 15px;
+        line-height: 26px;
+        text-align: center;
+        cursor: pointer;
+    }
+
+    .ts-img-add:active {
+        background: #e7e9ee;
     }
 }
 
@@ -1020,9 +1212,9 @@
 
 .tw-filter-row {
     display: grid;
-    grid-template-columns: 1fr 1fr 1.6fr 1fr;
+    grid-template-columns: 1fr 1fr 1fr 1.6fr; /* [수정] 작업 구분 · 사업장 · 모델 · 장비 */
     gap: 6px;
-    padding: 10px 14px 0;
+    padding: 6px 14px 0;
 }
 
 .tw-filter-row select {
@@ -1030,6 +1222,181 @@
     min-width: 0;
     height: 32px;
     box-sizing: border-box;
+    /* [추가] 긴 장비명은 칸 너비에서 줄임표시(…) */
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+/* [추가] 장비 선택 검색 드롭다운: 목록 너비를 선택 칸에 고정, 긴 장비명은 줄임표시(…) */
+.tw-filter-row .ss-wrap {
+    position: relative;
+    min-width: 0;
+}
+
+.tw-filter-row .ss-native {
+    display: none !important;
+}
+
+.tw-filter-row .ss-trigger {
+    display: block;
+    width: 100%;
+    height: 32px;
+    box-sizing: border-box;
+    text-align: left;
+    padding: 0 30px 0 10px;
+    border: 1px solid var(--c-border);
+    border-radius: 4px;
+    background-color: var(--c-bg);
+    color: var(--c-heading);
+    font-size: 13px;
+    font-family: inherit;
+    cursor: pointer;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    background-image: url("data:image/svg+xml;charset=UTF-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' width='16' height='16' fill='%238b949e'%3E%3Cpath d='M7 10l5 5 5-5z'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 8px center;
+}
+
+.tw-filter-row .ss-wrap.open .ss-trigger {
+    border-color: var(--c-blue);
+}
+
+.tw-filter-row .ss-panel {
+    display: none;
+    position: absolute;
+    top: calc(100% + 4px);
+    left: 0;
+    right: auto;
+    z-index: 1000;
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    background: var(--c-surface);
+    border: 1px solid var(--c-border);
+    border-radius: 6px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+    padding: 6px;
+    box-sizing: border-box;
+}
+
+.tw-filter-row .ss-wrap.open .ss-panel {
+    display: block;
+}
+
+.tw-filter-row .ss-search {
+    display: block;
+    width: 100%;
+    height: 30px;
+    box-sizing: border-box;
+    padding: 0 8px;
+    margin: 0 0 6px;
+    border: 1px solid var(--c-border);
+    border-radius: 4px;
+    background: var(--c-bg);
+    color: var(--c-text);
+    font-size: 13px;
+    outline: none;
+}
+
+.tw-filter-row .ss-search:focus {
+    border-color: var(--c-blue);
+}
+
+.tw-filter-row .ss-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    max-height: 300px;
+    overflow-y: auto;
+}
+
+.tw-filter-row .ss-item {
+    padding: 7px 10px;
+    font-size: 13px;
+    color: var(--c-text);
+    border-radius: 4px;
+    cursor: pointer;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    word-break: normal;
+}
+
+.tw-filter-row .ss-item:hover,
+.tw-filter-row .ss-item.active {
+    background: var(--c-surface-2);
+}
+
+.tw-filter-row .ss-item.selected {
+    color: var(--c-blue);
+    font-weight: bold;
+}
+
+.tw-filter-row .ss-empty {
+    padding: 10px;
+    font-size: 12px;
+    color: var(--c-text-muted);
+    text-align: center;
+}
+
+/* [추가] 작업일 기간 필터 */
+.tw-date-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 10px 14px 0;
+}
+
+.tw-date-label {
+    font-size: 12px;
+    color: var(--c-text-muted);
+    white-space: nowrap;
+}
+
+.tw-date-row input[type="date"] {
+    flex: 1;
+    min-width: 0;
+    height: 32px;
+    box-sizing: border-box;
+}
+
+.tw-date-sep {
+    color: var(--c-text-muted);
+}
+
+/* [추가] 아이폰(사파리): 날짜 칸 기본 모양·최소 너비 때문에 칸이 커지는 문제 → 지정한 크기에 맞춤 */
+@supports (-webkit-touch-callout: none) {
+    #trouble-detail-modal input[type="date"] {
+        -webkit-appearance: none;
+        appearance: none;
+        min-width: 0;
+        max-width: 100%;
+        box-sizing: border-box;
+        line-height: normal;
+    }
+
+    .tw-date-row input[type="date"] {
+        display: flex;
+        align-items: center;
+        width: 100%;
+        height: 32px;
+        padding: 0 8px;
+        font-size: 13px;
+    }
+
+    #trouble-detail-modal input[type="date"]::-webkit-date-and-time-value {
+        text-align: left;
+        margin: 0;
+    }
+}
+
+.tw-date-row .btn-gray-sm {
+    flex: none;
+    height: 32px;
+    white-space: nowrap;
 }
 
 .tw-search-row {
@@ -1123,7 +1490,8 @@
     }
 
     .tw-window {
-        height: 92vh;
+        height: 84vh; /* [수정] 모바일 창 높이 조금 줄임 (92 → 84) */
+        height: 84dvh;
         max-height: none;
     }
 
@@ -1163,14 +1531,9 @@
         margin-top: 2px;
     }
 
-    /* 모바일: 사업장·모델 / 장비(한 줄 전체) / 작업 구분 */
+    /* [수정] 모바일: 작업 구분 · 사업장 / 모델 · 장비 (2칸씩 두 줄) */
     .tw-filter-row {
         grid-template-columns: 1fr 1fr;
-    }
-
-    #tw-filter-equip,
-    #tw-filter-type {
-        grid-column: 1 / -1;
     }
 }
 
