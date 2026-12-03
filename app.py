@@ -6879,6 +6879,15 @@ def save_etc_issue():
                 return jsonify({"status": "fail", "message": "먼저 [등록]해 주세요."}), 400
             undo = action == 'UNCOMPLETE'
             if not undo:
+                # [추가] 최종 결과(최종 원인 · 조치사항 및 결과)를 시트에 저장 (이미지 등 다른 항목은 그대로 유지)
+                finals = {k: str(payload.get(k) or '').strip() for k in ('final_cause', 'final_result')}
+                if not all(finals.values()):
+                    return jsonify({"status": "fail", "message": "최종 원인과 조치사항 및 결과를 입력해 주세요."}), 400
+                sheet = json.loads(t.sheet_data) if t.sheet_data else {}
+                if not isinstance(sheet, dict):
+                    return jsonify({"status": "fail", "message": "시트 내용을 읽을 수 없어 완료 처리하지 못했습니다."}), 500
+                sheet.update(finals)
+                t.sheet_data = json.dumps(sheet, ensure_ascii=False)
                 t.edit_until = 0  # [추가] 완료하면 수정 시간 종료
             t.status = '조치중' if undo else '조치완료'
             t.updated_by = worker_name or ''

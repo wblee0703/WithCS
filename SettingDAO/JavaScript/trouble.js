@@ -1196,6 +1196,7 @@ function bindTroubleContentAndImage(data, excludeMemo = false) {
 function closeTroubleModal() {
     const modal = document.getElementById('trouble-detail-modal');
     if (modal) modal.style.display = 'none';
+    closeTroubleFinalModal(); // [추가] 최종 결과 입력 창도 닫기
     setTroubleDirty(false);
     stopTroubleEditSession(); // [수정] 창을 닫아도 수정 가능 시간 유지 (서버 기준, 다시 열면 이어서 수정)
 }
@@ -1456,7 +1457,7 @@ function adjustAllTextareaHeights() {
    [추가] 운영설비 이슈 내부 공유 시트 (기본정보 자동 입력 · 수기 입력 · 협의 이력)
    ========================================================================== */
 const SHEET_FIELD_KEYS = ['customer', 'site', 'line', 'inspector', 'equip_name', 'model', 'delivery',
-    'detector_serial', 'equip_serial', 'dept', 'dept_manager', 'inspection', 'result'];
+    'detector_serial', 'equip_serial', 'dept', 'dept_manager', 'share_scope', 'inspection', 'result', 'final_cause', 'final_result'];
 
 function parseSheetData(raw) {
     if (!raw) return {};
@@ -1532,6 +1533,21 @@ document.addEventListener('input', (e) => {
     }
 });
 
+// [추가] 공유범위 (팀내 / 사업부 / 사장님 공유, 여러 개 선택 가능)
+//  - 숨긴 칸(share_scope)에 '팀내 공유,사업부 공유' 형태로 저장
+function syncTroubleScopeChecks() {
+    const hidden = document.querySelector('#trouble-sheet [data-sheet="share_scope"]');
+    const picked = String((hidden && hidden.value) || '').split(',').map(x => x.trim());
+    document.querySelectorAll('#ts-share-scope input[type="checkbox"]').forEach(c => { c.checked = picked.includes(c.value); });
+}
+
+document.addEventListener('change', (e) => {
+    if (!e.target || !e.target.closest || !e.target.closest('#ts-share-scope')) return;
+    const hidden = document.querySelector('#trouble-sheet [data-sheet="share_scope"]');
+    if (!hidden) return;
+    hidden.value = Array.from(document.querySelectorAll('#ts-share-scope input[type="checkbox"]:checked')).map(c => c.value).join(',');
+});
+
 function fillTroubleSheet(t) {
     const saved = parseSheetData(t && t.sheet_data);
     const auto = t ? getSheetAutoValues(t) : {};
@@ -1542,6 +1558,7 @@ function fillTroubleSheet(t) {
         if (key === 'delivery') setTroubleDeliveryValue(v); // [추가] 납품일: 날짜 칸 (예전 글자 값은 그대로 표시)
         else el.value = v;
     });
+    syncTroubleScopeChecks(); // [추가] 공유범위 체크 표시
     renderConsultRows(Array.isArray(saved.consults) ? saved.consults : []);
     // [추가] 글 사이 이미지 위치 (이미지는 loadTroubleImages()에서 받은 뒤 이 위치에 배치)
     sheetImagePosStash = (saved.image_pos && typeof saved.image_pos === 'object') ? saved.image_pos : {};
@@ -1702,6 +1719,14 @@ function buildTroubleExportNode() {
         const s = srcFields[idx];
         if (!s || s.type === 'file' || s.type === 'hidden' || s.classList.contains('ts-ce-src')) { el.remove(); return; } // 숨긴 원래 칸은 입력창으로 출력
         // (글·이미지 칸은 숨긴 원래 칸 대신 입력창을 아래에서 출력용으로 바꿈)
+        // [추가] 체크박스(공유범위) -> ☑ / ☐
+        if (s.type === 'checkbox') {
+            const mark = document.createElement('span');
+            mark.className = 'ts-scope-mark';
+            mark.textContent = s.checked ? '☑' : '☐';
+            el.replaceWith(mark);
+            return;
+        }
         let v = (s.tagName === 'TEXTAREA' ? nativeTextValue(s) : s.value) || '';
         if (s.type === 'datetime-local') v = v.replace('T', ' ');
         const d = document.createElement('div');
@@ -3812,39 +3837,89 @@ function setupTroubleCompleteEvent() {
             return;
         }
         const undo = btn.dataset.undo === '1'; // [추가] 완료 취소
-        const ask = undo
-            ? '조치 완료를 취소하고 조치중으로 되돌리시겠습니까?'
-            : '이 Trouble을 조치 완료로 처리하시겠습니까?';
-        if (!confirm(ask + '\n\n※ 화면에서 고친 내용은 저장되지 않습니다. 고친 내용이 있으면 먼저 [수정]을 눌러 주세요.')) return;
-        btn.disabled = true;
-        fetch('/api/trouble/etc', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCookie('csrf_token') },
-            body: JSON.stringify({ action: undo ? 'UNCOMPLETE' : 'COMPLETE', payload: { id: id } })
-        })
-            .then(res => res.json())
-            .then(data => {
-                if (data.status !== 'success') {
-                    alert((undo ? '완료 취소 실패: ' : '완료 처리 실패: ') + (data.message || ''));
-                    return;
-                }
-                if (!undo && troubleEditSession && String(troubleEditSession.id) === String(id)) {
-                    stopTroubleEditSession(); // [추가] 완료하면 수정 시간 종료 (서버에서도 종료)
-                }
-                return fetchEtcIssues().then(() => {
-                    const t = findTroubleItem(id, 'etc');
-                    if (t) setTroubleUpdatedInfo(t.updated_at, t.updated_by);
-                    updateTroubleRegisterButtons();
-                    if (typeof window.loadHomeTroubleShares === 'function') window.loadHomeTroubleShares();
-                    alert(undo ? '완료를 취소했습니다. (조치중)' : '조치 완료 처리되었습니다.');
-                });
-            })
-            .catch(err => {
-                console.error(err);
-                alert('완료 처리 중 오류가 발생했습니다.');
-            })
-            .finally(() => { btn.disabled = !!troubleManageDeniedReason(getCurrentTroubleItem(), '조치 완료·완료 취소'); });
+        // [수정] 완료: 최종 결과 입력 창을 열고, 입력 창의 [완료]에서 처리
+        if (!undo) {
+            openTroubleFinalModal(id);
+            return;
+        }
+        if (!confirm('조치 완료를 취소하고 조치중으로 되돌리시겠습니까?\n(5. 최종 결과에 입력한 내용은 그대로 남습니다.)')) return;
+        submitTroubleComplete(id, true);
     });
+
+    document.getElementById('btn-close-trouble-final').addEventListener('click', closeTroubleFinalModal);
+    document.getElementById('btn-cancel-trouble-final').addEventListener('click', closeTroubleFinalModal);
+    document.getElementById('btn-submit-trouble-final').addEventListener('click', () => {
+        const id = document.getElementById('trouble-final-modal').dataset.troubleId;
+        const causeEl = document.getElementById('tf-cause');
+        const resultEl = document.getElementById('tf-result');
+        const cause = causeEl.value.trim();
+        const result = resultEl.value.trim();
+        if (!cause) { alert('최종 원인을 입력해 주세요.'); causeEl.focus(); return; }
+        if (!result) { alert('조치사항 및 결과를 입력해 주세요.'); resultEl.focus(); return; }
+        submitTroubleComplete(id, false, { final_cause: cause, final_result: result });
+    });
+}
+
+// [추가] 최종 결과 입력 창 (5. 최종 결과에 이미 내용이 있으면 불러옴)
+function openTroubleFinalModal(id) {
+    const win = document.getElementById('trouble-final-modal');
+    const val = (key) => (document.querySelector(`#trouble-sheet [data-sheet="${key}"]`) || {}).value || '';
+    win.dataset.troubleId = id;
+    document.getElementById('tf-cause').value = val('final_cause');
+    document.getElementById('tf-result').value = val('final_result');
+    win.style.display = 'flex';
+    document.getElementById('tf-cause').focus();
+}
+
+function closeTroubleFinalModal() {
+    const win = document.getElementById('trouble-final-modal');
+    if (win) win.style.display = 'none';
+}
+
+// [추가] 완료 / 완료 취소 처리 (완료면 최종 결과를 함께 저장하고 5번 칸에 표시)
+function submitTroubleComplete(id, undo, finals) {
+    const btn = document.getElementById('btn-complete-trouble');
+    const btnSubmit = document.getElementById('btn-submit-trouble-final');
+    btn.disabled = true;
+    btnSubmit.disabled = true;
+    fetch('/api/trouble/etc', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCookie('csrf_token') },
+        body: JSON.stringify({ action: undo ? 'UNCOMPLETE' : 'COMPLETE', payload: Object.assign({ id: id }, finals || {}) })
+    })
+        .then(res => res.json())
+        .then(data => {
+            if (data.status !== 'success') {
+                alert((undo ? '완료 취소 실패: ' : '완료 처리 실패: ') + (data.message || ''));
+                return;
+            }
+            if (!undo && troubleEditSession && String(troubleEditSession.id) === String(id)) {
+                stopTroubleEditSession(); // [추가] 완료하면 수정 시간 종료 (서버에서도 종료)
+            }
+            return fetchEtcIssues().then(() => {
+                const t = findTroubleItem(id, 'etc');
+                const modal = document.getElementById('trouble-detail-modal');
+                if (modal && String(modal.dataset.troubleId) === String(id)) {
+                    if (t) setTroubleUpdatedInfo(t.updated_at, t.updated_by);
+                    Object.keys(finals || {}).forEach(key => {
+                        const el = document.querySelector(`#trouble-sheet [data-sheet="${key}"]`);
+                        if (el) { el.value = finals[key]; adjustTextareaHeight(el); }
+                    });
+                }
+                closeTroubleFinalModal();
+                updateTroubleRegisterButtons();
+                if (typeof window.loadHomeTroubleShares === 'function') window.loadHomeTroubleShares();
+                alert(undo ? '완료를 취소했습니다. (조치중)' : '조치 완료 처리되었습니다.');
+            });
+        })
+        .catch(err => {
+            console.error(err);
+            alert('완료 처리 중 오류가 발생했습니다.');
+        })
+        .finally(() => {
+            btnSubmit.disabled = false;
+            btn.disabled = !!troubleManageDeniedReason(getCurrentTroubleItem(), '조치 완료·완료 취소');
+        });
 }
 
 /* --------------------------------------------------------------------------
@@ -3939,7 +4014,7 @@ function setTroubleSheetLocked(locked) {
         if (locked) {
             el.dataset.lockPrevRo = el.readOnly ? '1' : '';
             el.dataset.lockPrevDis = el.disabled ? '1' : '';
-            if (el.tagName === 'SELECT' || el.type === 'file') el.disabled = true;
+            if (el.tagName === 'SELECT' || el.type === 'file' || el.type === 'checkbox') el.disabled = true;
             else el.readOnly = true;
         } else {
             if ('lockPrevRo' in el.dataset) el.readOnly = el.dataset.lockPrevRo === '1';

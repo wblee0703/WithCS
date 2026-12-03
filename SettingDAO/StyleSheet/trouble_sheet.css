@@ -297,6 +297,55 @@
     height: 36px;
 }
 
+/* [추가] 공유범위 체크박스 */
+.ts-scope {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 4px 28px;
+    padding: 6px 8px;
+}
+
+.ts-scope label {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0;
+    color: #1f2328;
+    font-size: 13px;
+    line-height: 20px;
+    white-space: nowrap;
+    cursor: pointer;
+    touch-action: manipulation;
+}
+
+.ts-scope input[type="checkbox"] {
+    width: 16px;
+    height: 16px;
+    margin: 0;
+    padding: 0;
+    accent-color: #44546a;
+    color-scheme: light;
+    cursor: pointer;
+}
+
+/* 잠금 중에도 체크 여부가 흐려지지 않게 (누를 수는 없음) */
+.ts-scope input[type="checkbox"]:disabled {
+    opacity: 1;
+    filter: none;
+}
+
+#trouble-detail-modal.ts-locked .ts-scope label,
+#trouble-detail-modal.ts-locked .ts-scope input {
+    cursor: default;
+}
+
+.ts-scope-mark {
+    font-size: 16px;
+    line-height: 20px;
+}
+
 .ts-center {
     text-align: center;
 }
@@ -760,6 +809,12 @@ body.ts-img-dragging * {
 
     .ts-info .ts-input {
         text-align: left;
+    }
+
+    /* [추가] 공유범위: 모바일은 왼쪽부터 (출력 양식은 가운데 유지) */
+    #trouble-detail-modal .ts-scope {
+        justify-content: flex-start;
+        gap: 8px 16px;
     }
 
     /* 협의 이력: 1줄째 일시 · 대상 · 삭제, 2줄째 협의 내용 */
@@ -1879,5 +1934,57 @@ body.ts-img-dragging * {
 @media (max-width: 950px) {
     .ts-share-btn .ts-share-word {
         display: none;
+    }
+}
+
+/* [추가] [완료] 최종 결과 입력 창 */
+.tw-window.tf-window {
+    width: 560px;
+    height: auto;
+    max-height: 90vh;
+    max-height: 90dvh;
+}
+
+.tf-body {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 14px;
+    overflow-y: auto;
+}
+
+.tf-body label {
+    font-size: 13px;
+    font-weight: bold;
+    color: var(--c-heading);
+}
+
+.tf-body textarea {
+    flex: none;
+    box-sizing: border-box;
+    margin-bottom: 8px;
+    padding: 10px;
+    font-family: inherit;
+    font-size: 14px;
+    line-height: 1.5;
+}
+
+.tf-note {
+    margin: 0;
+    font-size: 12px;
+    color: var(--c-text-muted);
+}
+
+.tf-btns {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    padding: 10px 14px;
+    border-top: 1px solid var(--c-border);
+}
+
+@media (max-width: 950px) {
+    .tf-body textarea {
+        font-size: 16px; /* 아이폰 자동 확대 방지 */
     }
 }
