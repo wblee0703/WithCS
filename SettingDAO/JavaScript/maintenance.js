@@ -408,7 +408,18 @@ function setupLogEvents() {
     }
 
     const memoSaveBtn = document.getElementById('btn-save-memo');
- 
+
+    // [추가] '상세 정보': 선택한 작업의 작업 상세 정보 창 열기
+    const openLogDetailBtn = document.getElementById('btn-open-log-detail');
+    if (openLogDetailBtn) {
+        openLogDetailBtn.onclick = () => {
+            if (selectedLogId === null || selectedLogId === undefined) { alert('리스트를 먼저 선택해주세요.'); return; }
+            if (typeof openEventDetailModal === 'function') {
+                openEventDetailModal(currentPath.site, currentPath.equip, selectedLogId, true);
+            }
+        };
+    }
+
     const handleTimeChange = () => {
         if (!selectedLogId) return;
         const currentStart = getSplitDateTimeValue('memo-start');
