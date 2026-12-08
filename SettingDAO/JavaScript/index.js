@@ -1552,9 +1552,9 @@ function renderHomeTroubleShares(items) {
         const done = t.status === '조치완료' || t.status === '기록완료';
         const color = done ? 'var(--c-green)' : 'var(--c-orange)';
         const dateVal = String(t.occur_date || t.action_date || '').slice(0, 10) || '-';
-        // [수정] 이슈 내용(트러블 상황)만 표시, 비어 있으면 '이슈 내용 미입력'
+        // [수정] 이슈 내용(트러블 상황)만 표시, 비어 있으면 'ISSUE 증상 미입력'
         const issueRaw = String(t.situation || '').split('\n').map(s => s.trim()).filter(Boolean).join(' ');
-        const issue = issueRaw || '이슈 내용 미입력';
+        const issue = issueRaw || 'ISSUE 증상 미입력';
         const sharedText = t.shared_by ? `공유 ${t.shared_by}${t.shared_at ? ` · ${t.shared_at}` : ''}` : '';
 
         const li = document.createElement('li');

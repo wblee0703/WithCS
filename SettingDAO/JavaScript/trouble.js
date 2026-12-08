@@ -88,7 +88,7 @@ function setTroubleTab(tab) {
     const searchInput = document.getElementById('trouble-search-input');
     if (searchInput) {
         searchInput.placeholder = currentTroubleTab === 'etc'
-            ? '사업장, 모델, 설비명, 이슈 내용 검색...'
+            ? '사업장, 모델, 설비명, ISSUE 증상 검색...'
             : '장비명, Trouble 내용 검색...';
     }
     localStorage.setItem('lastTroubleTab', currentTroubleTab);
@@ -107,7 +107,7 @@ function initTroubleTabs() {
     if (container) container.dataset.tab = currentTroubleTab;
     document.querySelectorAll('.trouble-tab').forEach(b => b.classList.toggle('active', b.dataset.tab === currentTroubleTab));
     const searchInput = document.getElementById('trouble-search-input');
-    if (searchInput && currentTroubleTab === 'etc') searchInput.placeholder = '사업장, 모델, 설비명, 이슈 내용 검색...';
+    if (searchInput && currentTroubleTab === 'etc') searchInput.placeholder = '사업장, 모델, 설비명, ISSUE 증상 검색...';
 
     const addBtn = document.getElementById('btn-add-etc-issue');
     if (addBtn) addBtn.addEventListener('click', () => openTroubleModal('add', null, 'etc'));
@@ -123,7 +123,7 @@ const ETC_COLUMNS = {
     equip:    { th: '설비명', width: '170px' },
     det_sn:   { th: '검출기 Serial', width: '160px' },
     eq_sn:    { th: '설비 Serial', width: '160px' },
-    issue:    { th: '이슈 내용', width: '' },
+    issue:    { th: 'ISSUE 증상', width: '' },
     inspector:{ th: '점검자', width: '110px' },
     share:    { th: '공유', width: '60px' },
     updated:  { th: '최종 수정', width: '130px' }
@@ -3321,7 +3321,7 @@ function applyEquipWork(w) {
         inspection: etcSheetField('inspection')
     };
     const hasText = Object.values(fields).some(el => el && el.value.trim());
-    if (hasText && !confirm('이미 입력된 이슈 내용·증상·원인·조치내용을 불러온 작업 내용으로 바꿉니다.\n계속하시겠습니까?')) return false;
+    if (hasText && !confirm('이미 입력된 ISSUE 증상·설비 상태·현장 점검 결과·조치내용을 불러온 작업 내용으로 바꿉니다.\n계속하시겠습니까?')) return false;
 
     // 1) 장비 정보: 등록 장비면 목록 선택 상태로 자동 입력
     const eq = (etcEquipListCache || []).find(e => e.id === w.equip_id);
@@ -3842,7 +3842,7 @@ function setupTroubleCompleteEvent() {
             openTroubleFinalModal(id);
             return;
         }
-        if (!confirm('조치 완료를 취소하고 조치중으로 되돌리시겠습니까?\n(5. 최종 결과에 입력한 내용은 그대로 남습니다.)')) return;
+        if (!confirm('조치 완료를 취소하고 조치중으로 되돌리시겠습니까?\n(5. ISSUE 조치 결과에 입력한 내용은 그대로 남습니다.)')) return;
         submitTroubleComplete(id, true);
     });
 
