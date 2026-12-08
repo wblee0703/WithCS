@@ -4139,6 +4139,37 @@ function buildSortMemoText(item) {
     return memo ? `${memo}\n\n${partsText}` : partsText;
 }
 
+// [추가] .xlsx 저장 시 '텍스트' 서식(@, 49번) 셀에 숨은 작은따옴표(quotePrefix)를 붙여 다운로드
+//  - 엑셀에서 직접 ' 를 입력한 것과 같음: 셀에는 안 보이고 수식 입력줄에만 보임
+//  - 라이브러리가 quotePrefix 를 지원하지 않아, 만든 파일의 xl/styles.xml 을 직접 고침
+//  - 고치다 실패하면 원래 방식대로 저장
+function writeXlsxQuotePrefix(wb, fileName) {
+    try {
+        const out = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+        const zip = XLSX.CFB.read(new Uint8Array(out), { type: 'array' });
+        const idx = zip.FullPaths.findIndex(p => /\/xl\/styles\.xml$/.test(p));
+        if (idx < 0) throw new Error('styles.xml 없음');
+        const ent = zip.FileIndex[idx];
+        const xml = new TextDecoder().decode(ent.content)
+            .replace(/<xf ([^>]*?numFmtId="49"[^>]*?)(\/?)>/g, (m, attrs, close) => `<xf ${attrs} quotePrefix="1"${close}>`);
+        ent.content = new TextEncoder().encode(xml);
+        ent.size = ent.content.length;
+        const data = XLSX.CFB.write(zip, { fileType: 'zip', type: 'array', compression: true });
+        const blob = new Blob([data], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = fileName;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (e) {
+        console.warn('quotePrefix 적용 실패, 기본 저장으로 진행:', e);
+        XLSX.writeFile(wb, fileName);
+    }
+}
+
 // [6.1] 검색된 결과를 Excel 파일 양식으로 변환 및 다운로드 추출 (진짜 셀 병합 적용)
 function exportSortResultsToCSV(results) {
     if (typeof XLSX === 'undefined') {
@@ -4148,6 +4179,12 @@ function exportSortResultsToCSV(results) {
 
     const wb = XLSX.utils.book_new();
     const ws_data = [];
+
+    // [추가] '-'로 시작하는 내용(단독 '-' 제외)은 엑셀이 수식으로 인식하지 않게 처리
+    //  - .xlsx: 셀에는 ' 가 보이지 않는 숨은 작은따옴표(엑셀 quotePrefix) 적용
+    //  - .csv : 서식을 담을 수 없어 글자 앞에 ' 를 붙임
+    const isLeadingDash = (v) => typeof v === 'string' && v.startsWith('-') && v !== '-';
+    const quoteLeadingDash = (v) => (v == null) ? '' : String(v);
 
     // 헤더 정의
     ws_data.push([
@@ -4247,11 +4284,11 @@ function exportSortResultsToCSV(results) {
                 i === 0 ? dt2 : '',
                 i === 0 ? dt3 : '',
                 i === 0 ? row.itemDetailType : '',
-                itemWork,
+                quoteLeadingDash(itemWork),
                 i === 0 ? row.costType : '',
                 i === 0 ? row.worker : '',
                 i === 0 ? row.md : '',
-                i === 0 ? row.memo : ''
+                i === 0 ? quoteLeadingDash(row.memo) : ''
             ]);
         }
 
@@ -4301,6 +4338,10 @@ function exportSortResultsToCSV(results) {
             };
         } else {
             cell.s.font = { name: '맑은 고딕', sz: 10 };
+            // [추가] 작업내용(M)·상세메모(Q)가 '-'로 시작하면 '텍스트' 서식 지정
+            // (다운로드 때 이 서식의 셀에 숨은 작은따옴표를 붙임 → writeXlsxQuotePrefix)
+            const colName = ref.replace(/[0-9]/g, '');
+            if ((colName === 'M' || colName === 'Q') && isLeadingDash(cell.v)) cell.s.numFmt = '@';
         }
     }
 
@@ -4333,8 +4374,17 @@ function exportSortResultsToCSV(results) {
 
     if (isXlsx) {
         XLSX.utils.book_append_sheet(wb, ws, '작업조회결과');
-        XLSX.writeFile(wb, `SORT_작업조회결과_${new Date().toISOString().slice(0, 10)}.xlsx`);
+        writeXlsxQuotePrefix(wb, `SORT_작업조회결과_${new Date().toISOString().slice(0, 10)}.xlsx`);
     } else {
+        // [추가] CSV는 서식이 없으므로 '-'로 시작하는 작업내용·상세메모 앞에 ' 를 붙임
+        for (let ref in ws) {
+            if (ref[0] === '!') continue;
+            const colName = ref.replace(/[0-9]/g, '');
+            if ((colName === 'M' || colName === 'Q') && isLeadingDash(ws[ref].v)) {
+                ws[ref].v = `'${ws[ref].v}`;
+                delete ws[ref].w;
+            }
+        }
         // UTF-8 BOM(\ufeff)을 더해 엑셀 및 일반 텍스트 편집기에서 한글 깨짐을 방지하는 CSV 문자열 생성
         const csvContent = XLSX.utils.sheet_to_csv(ws);
         const blob = new Blob(["\ufeff" + csvContent], { type: 'text/csv;charset=utf-8;' });
