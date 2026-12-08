@@ -1251,29 +1251,14 @@ function renderLogs() {
         const addWorkCell = tr.querySelector('.log-add-work');
         if (addWorkCell) {
             const targetLogId = log.originalLogId || log.id;
-            const childLogs = data.logs.filter(l => l.originalLogId == targetLogId);
-            const childMaints = data.maint ? data.maint.filter(m => m.originalLogId == targetLogId) : [];
-            const hasExtra = childLogs.length > 0 || childMaints.length > 0;
-
-            const btnAdd = addWorkCell.querySelector('.btn-add-extra-work');
-            if (btnAdd) {
-                btnAdd.onclick = (e) => {
-                    e.stopPropagation();
-                    openAddWorkModal(targetLogId, escapeHtml(log.date));
-                };
-            }
-
+            // [수정] '추가' 버튼 없이 '확인'만 표시: 추가 작업 내역 창에서 추가작업 등록 / 기존 작업 추가
             const btnView = addWorkCell.querySelector('.btn-view-extra-work');
             if (btnView) {
-                if (hasExtra) {
-                    btnView.style.display = 'inline-block';
-                    btnView.onclick = (e) => {
-                        e.stopPropagation();
-                        window.openExtraWorkHistoryModal(currentPath.site, currentPath.equip, targetLogId);
-                    };
-                } else {
-                    btnView.style.display = 'none';
-                }
+                btnView.style.display = 'inline-block';
+                btnView.onclick = (e) => {
+                    e.stopPropagation();
+                    window.openExtraWorkHistoryModal(currentPath.site, currentPath.equip, targetLogId);
+                };
             }
         }
 

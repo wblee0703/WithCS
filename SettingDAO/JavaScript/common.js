@@ -4700,7 +4700,10 @@ window.openExtraWorkHistoryModal = function (site, equip, originalLogId, opts = 
     childLogs.sort((a, b) => {
         const da = a.date || '';
         const db = b.date || '';
-        return da.localeCompare(db);
+        // [추가] 같은 날짜면 시작 시간 → 등록 순(id)으로 정렬
+        return da.localeCompare(db)
+            || String(a.startTime || '').localeCompare(String(b.startTime || ''))
+            || (Number(a.id) || 0) - (Number(b.id) || 0);
     });
 
     childMaints.sort((a, b) => {
@@ -4909,23 +4912,29 @@ window.openExtraWorkHistoryModal = function (site, equip, originalLogId, opts = 
         };
     }
 
-    // 1. 점검 구분 경로 설정
-    let pathText = (parentLog.type && parentLog.type !== '-') ? parentLog.type : '비정기';
-    let detailStr = (parentLog.detailType && parentLog.detailType !== '-') ? parentLog.detailType : '';
-    if (parentLog.type === '비정기' && detailStr.includes(' > ')) {
-        const parts = detailStr.split(' > ').map(s => s.trim()).filter(Boolean);
-        if (parts.length >= 2) {
-            detailStr = `${parts[0]} > ${parts[1]}`;
-        }
+    // [추가] Maint 메뉴(이미 해당 장비 화면)에서는 '장비 이력'·'이동' 버튼 숨김
+    const onMaintPage = window.location.pathname.indexOf('maintenance') !== -1;
+    // 1. [수정] 상단 경로: 사업장 > 장비 모델 > 고객사 장비명 (작업 구분·세부구분은 아래 리스트 컬럼에 표시)
+    const equipModel = String(equip || '').split('::')[0];
+    const custEquipName = (data.setup && data.setup.custEquipName) ? data.setup.custEquipName : '';
+    const pathText = [site, equipModel, custEquipName].filter(Boolean).join(' > ');
+    if (pathEl) {
+        pathEl.textContent = pathText;
+        // [추가] 고객사 장비명 옆 '장비 이력' 버튼: Maint 메뉴에서 해당 장비 이력 열기
+        const histBtn = document.createElement('button');
+        histBtn.type = 'button';
+        histBtn.className = 'btn-blue-sm';
+        histBtn.textContent = '장비 이력';
+        histBtn.title = 'Maint 메뉴에서 이 장비의 작업 이력 보기';
+        histBtn.style.cssText = 'margin-left: 8px; padding: 2px 8px; font-size: 11px; vertical-align: middle;';
+        histBtn.onclick = (e) => {
+            e.preventDefault();
+            checkUnsavedChangesAndProceed(() => {
+                location.href = `/maintenance?site=${encodeURIComponent(site)}&equip=${encodeURIComponent(equip)}`;
+            });
+        };
+        if (!onMaintPage) pathEl.appendChild(histBtn); // [수정] Maint 메뉴에서는 숨김
     }
-    if (parentLog.detailType2 && parentLog.detailType2 !== '-' && !detailStr.includes(parentLog.detailType2)) {
-        detailStr += ` > ${parentLog.detailType2}`;
-    }
-    // 세부구분 3은 아래 작업 리스트에 표시되므로 경로에는 세부구분 2까지만 표기
-    if (detailStr) {
-        pathText += ` > ${detailStr}`;
-    }
-    if (pathEl) pathEl.textContent = pathText;
 
     // 2. 메모 및 상태 기본 초기화
     setMemoState(parentLog);
@@ -4934,7 +4943,7 @@ window.openExtraWorkHistoryModal = function (site, equip, originalLogId, opts = 
 
     // 3. 해당 장비 점검 이력으로 이동하는 버튼 이벤트
     if (moveBtn) {
-        moveBtn.style.display = opts && opts.hideMove ? 'none' : '';
+        moveBtn.style.display = (onMaintPage || (opts && opts.hideMove)) ? 'none' : ''; // [수정] Maint 메뉴에서는 숨김
         moveBtn.onclick = () => {
             checkUnsavedChangesAndProceed(() => {
                 let targetUrl = `/maintenance?site=${encodeURIComponent(site)}&equip=${encodeURIComponent(equip)}&logId=${originalLogId}`;
@@ -5078,11 +5087,24 @@ window.openExtraWorkHistoryModal = function (site, equip, originalLogId, opts = 
             sub3Text = label || '-';
         }
 
+        // [수정] 작업 구분 / 세부구분(1 > 2 > 3) 컬럼으로 나눠 표시 (내용 컬럼 제외)
+        const typeText = (log.type && log.type !== '-') ? log.type : (log.source === 'trouble' ? '비정기' : '-');
+        const dtSegs = [];
+        const pushSeg = (v) => {
+            String(v || '').split(' > ').map(s => s.trim()).forEach(s => {
+                if (s && s !== '-' && !dtSegs.includes(s)) dtSegs.push(s);
+            });
+        };
+        pushSeg(log.detailType || log.detail_type);
+        pushSeg(log.detailType2 || log.detail_type2);
+        if (sub3Text && sub3Text !== '-') pushSeg(sub3Text);
+        const detailText = dtSegs.length ? dtSegs.join(' > ') : '-';
+
         tr.innerHTML = `
             <td><span class="badge" style="background:${badgeColor}; display: inline-block; width: 45px; text-align: center; padding: 3px 0; font-size: 11px; border-radius: 4px; color: #fff; font-weight: bold;">${badgeText}</span></td>
             <td>${displayDate}</td>
-            <td style="text-align: left; padding-left: 10px; font-weight: bold; color: var(--c-blue);">${escapeHtml(sub3Text)}</td>
-            <td style="text-align: left; padding-left: 10px; line-height: 1.4;">${tableContent}</td>
+            <td>${escapeHtml(typeText)}</td>
+            <td style="text-align: left; padding-left: 10px; font-weight: bold; color: var(--c-blue);">${escapeHtml(detailText)}</td>
         `;
 
         tr.dataset.logId = log.id;
@@ -5116,7 +5138,7 @@ window.openExtraWorkHistoryModal = function (site, equip, originalLogId, opts = 
         if (dateCell) dateCell.innerHTML = `${escapeHtml(maint.scheduledDate || '-')} <span style="color:var(--c-yellow); font-size:10px; font-weight:bold;">(예정)</span>`;
 
         // [추가] 예정된 추가 작업 삭제 버튼
-        const contentCell = tr.querySelector('td:nth-child(3)');
+        const contentCell = tr.querySelector('td:nth-child(4)');
         if (contentCell) {
             const delBtn = document.createElement('button');
             delBtn.className = 'btn-del-sm';
@@ -5182,6 +5204,132 @@ window.openExtraWorkHistoryModal = function (site, equip, originalLogId, opts = 
         };
     }
 
+    // [추가] '기존 작업 추가': 이미 등록된 작업을 이 작업의 추가작업으로 묶기
+    const linkBtn = document.getElementById('btn-link-existing-extra-work');
+    if (linkBtn) {
+        // [추가] HOME(운영관리)에서 연 추가 작업 내역에서는 '기존 작업 추가' 숨김
+        const onHomePage = ['/', '/home', '/index.html'].includes(window.location.pathname);
+        linkBtn.style.display = onHomePage ? 'none' : '';
+        const isLoggedIn = sessionStorage.getItem('isLoggedIn') === 'true';
+        linkBtn.disabled = !isLoggedIn;
+        linkBtn.title = isLoggedIn ? '최초 작업 이후 등록된 작업을 이 작업의 추가작업으로 묶기' : '로그인 후 사용 가능합니다.';
+        linkBtn.onclick = (e) => {
+            e.preventDefault();
+            checkUnsavedChangesAndProceed(() => {
+                window.openLinkExtraWorkModal(site, equip, originalLogId, parentLog, idSet);
+            });
+        };
+    }
+
+    modal.style.display = 'flex';
+};
+
+// [추가] 작업의 세부구분(1 > 2 > 3) 글자 (중복 제거)
+window.getLogDetailPathText = function (log) {
+    const segs = [];
+    const push = (v) => String(v || '').split(' > ').map(s => s.trim()).forEach(s => {
+        if (s && s !== '-' && !segs.includes(s)) segs.push(s);
+    });
+    push(log.detailType || log.detail_type);
+    push(log.detailType2 || log.detail_type2);
+    push(log.detailType3 || log.detail_type3);
+    return segs.length ? segs.join(' > ') : '-';
+};
+
+// [추가] 기존 작업 → 추가작업 묶기 창
+// - 대상: 같은 장비의 완료된 작업 중 최초 작업일 이후(같은 날 포함) 작업
+// - 제외: 최초 작업 자신, 이미 추가작업으로 묶인 작업, 자기 추가작업을 가진 작업(다른 묶음의 최초 작업), 일정변경 이력
+window.openLinkExtraWorkModal = function (site, equip, familyId, parentLog, idSet) {
+    const modal = document.getElementById('link-extra-work-modal');
+    const tbody = document.getElementById('link-extra-work-body');
+    const allCb = document.getElementById('link-extra-work-all');
+    const confirmBtn = document.getElementById('btn-link-extra-work-confirm');
+    if (!modal || !tbody) return;
+
+    const key = `details_${site}_${equip}`;
+    const data = JSON.parse(localStorage.getItem(key)) || {};
+    const logs = Array.isArray(data.logs) ? data.logs : [];
+    const maints = Array.isArray(data.maint) ? data.maint : [];
+    const ids = idSet || new Set([String(familyId)]);
+    const parentDate = String(parentLog.date || parentLog.occur_date || parentLog.scheduledDate || '').substring(0, 10);
+
+    const hasChildren = (id) => logs.some(l => String(l.originalLogId || '') === String(id))
+        || maints.some(m => String(m.originalLogId || '') === String(id));
+
+    const candidates = logs.filter(l => {
+        if (!l || ids.has(String(l.id))) return false;
+        if (l.originalLogId && String(l.originalLogId) !== '-' && String(l.originalLogId) !== 'None') return false;
+        if (l.detailType === '일정변경') return false;
+        const d = String(l.date || '').substring(0, 10);
+        if (!d || (parentDate && d < parentDate)) return false;
+        return !hasChildren(l.id);
+    }).sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
+
+    tbody.innerHTML = '';
+    if (allCb) allCb.checked = false;
+    if (!candidates.length) {
+        tbody.innerHTML = '<tr><td colspan="5" style="text-align: center; color: var(--c-text-muted); padding: 20px 0;">추가작업으로 등록할 수 있는 작업이 없습니다.</td></tr>';
+    }
+    candidates.forEach(l => {
+        const tr = document.createElement('tr');
+        tr.style.cursor = 'pointer';
+        tr.innerHTML = `
+            <td><input type="checkbox" class="link-extra-work-cb" value="${escapeHtml(String(l.id))}"></td>
+            <td>${escapeHtml(String(l.date || '-').substring(0, 10))}</td>
+            <td>${escapeHtml((l.type && l.type !== '-') ? l.type : '-')}</td>
+            <td style="text-align: left; padding-left: 10px;">${escapeHtml(window.getLogDetailPathText(l))}</td>
+            <td>${escapeHtml(l.worker || '-')}</td>`;
+        tr.onclick = (e) => {
+            if (e.target.tagName === 'INPUT') return;
+            const cb = tr.querySelector('input');
+            cb.checked = !cb.checked;
+        };
+        tbody.appendChild(tr);
+    });
+
+    if (allCb) {
+        allCb.onchange = () => tbody.querySelectorAll('.link-extra-work-cb').forEach(cb => { cb.checked = allCb.checked; });
+    }
+
+    if (confirmBtn) {
+        confirmBtn.disabled = !candidates.length;
+        confirmBtn.onclick = async () => {
+            const picked = Array.from(tbody.querySelectorAll('.link-extra-work-cb:checked')).map(cb => cb.value);
+            if (!picked.length) return alert('추가작업으로 등록할 작업을 선택해주세요.');
+            if (!confirm(`선택한 ${picked.length}건을 이 작업의 추가작업으로 등록하시겠습니까?`)) return;
+
+            const latest = JSON.parse(localStorage.getItem(key)) || {};
+            const latestLogs = Array.isArray(latest.logs) ? latest.logs : [];
+            const upserts = [];
+            picked.forEach(id => {
+                const item = latestLogs.find(l => String(l.id) === String(id));
+                if (item) {
+                    item.originalLogId = String(familyId);
+                    upserts.push(item);
+                }
+            });
+            if (!upserts.length) return alert('선택한 작업을 찾을 수 없습니다. 새로고침 후 다시 시도해주세요.');
+
+            confirmBtn.disabled = true;
+            const ok = await window.syncHistoryTransaction(site, equip, { log_upserts: upserts });
+            confirmBtn.disabled = false;
+            if (!ok) return alert('서버 통신 오류로 추가작업 등록에 실패했습니다.');
+
+            localStorage.setItem(key, JSON.stringify(latest));
+            if (typeof window.addSystemLog === 'function') {
+                window.addSystemLog('ADD_SCHEDULE_EXTRA', equip, `기존 작업 ${upserts.length}건을 추가작업으로 등록 (작업일: ${upserts.map(u => String(u.date || '').substring(0, 10)).join(', ')})`);
+            }
+            modal.style.display = 'none';
+            alert('추가작업으로 등록되었습니다.');
+
+            window.openExtraWorkHistoryModal(site, equip, familyId);
+            if (typeof window.renderLogs === 'function') window.renderLogs();
+            if (typeof renderCalendar === 'function') renderCalendar();
+            if (typeof updateMaintenanceDashboard === 'function') updateMaintenanceDashboard();
+            if (typeof window.renderTrackingPage === 'function') window.renderTrackingPage();
+        };
+    }
+
     modal.style.display = 'flex';
 };
 
@@ -5212,8 +5360,39 @@ window.getSiteManageDeniedReason = function (group, what) {
 
 // [추가 작업 내역] Tracking 관리 버튼
 window.renderExtraWorkTrackingActions = function (site, equip, familyId, opts = {}) {
+    window.updateExtraWorkPathTracking(site, equip, familyId);
+    const userOnFlag = opts.onFlagChange;
     return window.renderTrackingActions('extra-work-tracking-actions', site, equip, familyId,
-        Object.assign({ closeModalId: 'extra-work-history-modal' }, opts));
+        Object.assign({ closeModalId: 'extra-work-history-modal' }, opts, {
+            onFlagChange: (flag) => {
+                if (typeof userOnFlag === 'function') userOnFlag(flag);
+                window.updateExtraWorkPathTracking(site, equip, familyId, flag);
+            }
+        }));
+};
+
+// [추가] 추가 작업 내역 상단 경로(사업장 > 모델 > 고객사 장비명) 앞에 Tracking 진행중 표시
+// - flag 를 주면 그 값, 없으면 작업 묶음(최초 작업 + 추가작업) 로그의 Tracking 체크 여부로 판단
+window.updateExtraWorkPathTracking = function (site, equip, familyId, flag) {
+    const pathEl = document.getElementById('extra-work-history-path');
+    if (!pathEl) return;
+    let isFlagged = flag;
+    if (typeof isFlagged !== 'boolean') {
+        const data = JSON.parse(localStorage.getItem(`details_${site}_${equip}`)) || {};
+        const logs = Array.isArray(data.logs) ? data.logs : [];
+        const fid = String(familyId);
+        isFlagged = logs.some(l => (String(l.id) === fid || String(l.originalLogId || '') === fid) && l.isIssueShared === true);
+    }
+    let badge = pathEl.querySelector('.extra-work-tracking-badge');
+    if (isFlagged && !badge) {
+        badge = document.createElement('span');
+        badge.className = 'extra-work-tracking-badge';
+        badge.textContent = 'Tracking 중';
+        badge.style.cssText = 'display: inline-block; margin-right: 8px; padding: 2px 8px; font-size: 11px; font-weight: bold; color: var(--c-yellow, #d29922); background: transparent; border: 1px solid var(--c-yellow, #d29922); border-radius: 4px; vertical-align: middle;';
+        pathEl.insertBefore(badge, pathEl.firstChild);
+    } else if (!isFlagged && badge) {
+        badge.remove();
+    }
 };
 
 // Tracking 관리 버튼 렌더링 (추가 작업 내역 / 작업 상세 정보 공용)
@@ -6664,6 +6843,97 @@ function setupTaskSearchModal() {
     const endDateInput = document.getElementById('task-search-end-date');
     if (startDateInput) startDateInput.addEventListener('change', doTaskSearch);
     if (endDateInput) endDateInput.addEventListener('change', doTaskSearch);
+
+    // [추가] 사업장 → 모델 → 장비 순차 필터
+    const siteSel = document.getElementById('task-search-site');
+    const modelSel = document.getElementById('task-search-model');
+    const equipSel = document.getElementById('task-search-equip');
+    if (siteSel) siteSel.onchange = () => { fillTaskSearchFilters('model'); doTaskSearch(); };
+    if (modelSel) modelSel.onchange = () => { fillTaskSearchFilters('equip'); doTaskSearch(); };
+    if (equipSel) equipSel.onchange = doTaskSearch;
+}
+
+// [추가] 작업 검색 필터용 장비 목록: { group(사업장 구분), site, equip, model, label }
+function getTaskSearchEquipList() {
+    const mainData = getDeviceDataMap();
+    const models = JSON.parse(localStorage.getItem('equipment_models')) || [];
+    const list = [];
+    Object.keys(mainData).forEach(site => {
+        const group = typeof window.getSiteGroupOfSite === 'function' ? (window.getSiteGroupOfSite(site) || '') : site;
+        (mainData[site] || []).forEach(equip => {
+            const raw = String(equip).split('::')[0];
+            const serial = String(equip).split('::')[1] || '';
+            const m = models.find(x => x.name === raw || x.abbr === raw);
+            const model = (m && m.name) ? m.name : raw;
+            let cust = '';
+            try {
+                const d = JSON.parse(localStorage.getItem(`details_${site}_${equip}`)) || {};
+                cust = (d.setup && d.setup.custEquipName) ? d.setup.custEquipName : '';
+            } catch (e) { }
+            list.push({ group, site, equip, model, label: `${cust || serial || raw} (${site})` });
+        });
+    });
+    return list;
+}
+
+// [추가] 로그인 계정의 사업장 구분 (소속 부서 기준 → 계정 사업장)
+function getTaskSearchAccountGroup() {
+    const deptSite = typeof window.getSiteByDepartment === 'function' ? window.getSiteByDepartment(sessionStorage.getItem('userDepartment')) : '';
+    if (deptSite) return deptSite;
+    const raw = String(sessionStorage.getItem('userSite') || '').trim();
+    if (!raw || ['전체', '구분없음', 'None', 'null'].includes(raw)) return '';
+    try {
+        if (localStorage.getItem(`site_meta_${raw}`) && typeof window.getSiteGroupOfSite === 'function') return window.getSiteGroupOfSite(raw);
+    } catch (e) { }
+    return raw;
+}
+
+// level: 'site' = 전체 다시, 'model' = 모델·장비 다시, 'equip' = 장비만 다시
+function fillTaskSearchFilters(level, siteValue) {
+    const siteSel = document.getElementById('task-search-site');
+    const modelSel = document.getElementById('task-search-model');
+    const equipSel = document.getElementById('task-search-equip');
+    if (!siteSel || !modelSel || !equipSel) return;
+    const list = getTaskSearchEquipList();
+    const sortKo = (a, b) => a.localeCompare(b, 'ko');
+    const fill = (sel, allLabel, items, keep) => {
+        sel.innerHTML = `<option value="">${allLabel}</option>` + items.map(it =>
+            `<option value="${escapeHtml(it.value)}">${escapeHtml(it.label)}</option>`).join('');
+        sel.value = items.some(it => it.value === keep) ? keep : '';
+    };
+    if (level === 'site') {
+        const groups = Array.from(new Set(list.map(e => e.group).filter(Boolean)));
+        const keep = siteValue !== undefined ? siteValue : siteSel.value;
+        if (keep && !groups.includes(keep)) groups.push(keep);
+        fill(siteSel, '전체 사업장', groups.sort(sortKo).map(g => ({ value: g, label: g })), keep);
+    }
+    const bySite = list.filter(e => !siteSel.value || e.group === siteSel.value);
+    if (level === 'site' || level === 'model') {
+        const models = Array.from(new Set(bySite.map(e => e.model).filter(Boolean))).sort(sortKo);
+        fill(modelSel, '전체 모델', models.map(m => ({ value: m, label: m })), ''); // 사업장이 바뀌면 모델은 전체로
+    }
+    const byModel = bySite.filter(e => !modelSel.value || e.model === modelSel.value);
+    const equips = byModel.map(e => ({ value: `${e.site}||${e.equip}`, label: e.label })).sort((a, b) => sortKo(a.label, b.label));
+    fill(equipSel, '전체 장비', equips, ''); // 위 필터가 바뀌면 장비는 전체로
+}
+
+// [추가] 현재 필터에 맞는 장비인지
+function matchTaskSearchFilter(site, equip) {
+    const siteSel = document.getElementById('task-search-site');
+    const modelSel = document.getElementById('task-search-model');
+    const equipSel = document.getElementById('task-search-equip');
+    if (equipSel && equipSel.value) return equipSel.value === `${site}||${equip}`;
+    if (siteSel && siteSel.value) {
+        const group = typeof window.getSiteGroupOfSite === 'function' ? (window.getSiteGroupOfSite(site) || '') : site;
+        if (group !== siteSel.value) return false;
+    }
+    if (modelSel && modelSel.value) {
+        const models = JSON.parse(localStorage.getItem('equipment_models')) || [];
+        const raw = String(equip).split('::')[0];
+        const m = models.find(x => x.name === raw || x.abbr === raw);
+        if (((m && m.name) ? m.name : raw) !== modelSel.value) return false;
+    }
+    return true;
 }
 
 function openTaskSearchModal() {
@@ -6675,7 +6945,7 @@ function openTaskSearchModal() {
     const endDateInput = document.getElementById('task-search-end-date');
 
     if (modal) {
-        resultsList.innerHTML = '<li class="list-empty-msg">검색어(작업자, 장비명 등)를 입력하고 검색하세요.</li>';
+        resultsList.innerHTML = '<li class="list-empty-msg">검색어(사업장, 작업자, 장비명 등)를 입력하고 검색하세요.</li>';
 
         // Set default date range (today - 15 days to today + 15 days)
         const today = new Date();
@@ -6687,8 +6957,9 @@ function openTaskSearchModal() {
         startDateInput.value = pastDate.toISOString().substring(0, 10);
         endDateInput.value = futureDate.toISOString().substring(0, 10);
 
-        const userName = sessionStorage.getItem('userName') || sessionStorage.getItem('userId');
-        keywordInput.value = userName || '';
+        // [수정] 검색어는 비우고, 사업장 필터만 계정 사업장으로 자동 선택 (모델·장비는 전체)
+        keywordInput.value = '';
+        fillTaskSearchFilters('site', getTaskSearchAccountGroup());
         modal.style.display = 'flex';
         doTaskSearch(); // Open and search immediately
     }
@@ -6713,11 +6984,15 @@ function doTaskSearch() {
     Object.keys(mainData).forEach(site => {
         if (mainData[site]) {
             mainData[site].forEach(equip => {
+                if (!matchTaskSearchFilter(site, equip)) return; // [추가] 사업장·모델·장비 필터
                 const key = `details_${site}_${equip}`;
                 try {
                     const data = JSON.parse(localStorage.getItem(key));
                     if (!data) return;
                     const custEquipName = (data.setup && data.setup.custEquipName) ? data.setup.custEquipName : '';
+                    // [추가] 사업장 이름·사업장 구분으로도 검색
+                    const siteGroupName = typeof window.getSiteGroupOfSite === 'function' ? (window.getSiteGroupOfSite(site) || '') : '';
+                    const siteText = `${site} ${siteGroupName}`.toLowerCase();
 
                     const equipRawName = equip.split('::')[0];
                     const matchedModel = equipmentModels.find(m => m.name === equipRawName || m.abbr === equipRawName);
@@ -6745,6 +7020,7 @@ function doTaskSearch() {
 
                             const matchesKeyword = !keyword || (
                                 logWorker.includes(keyword) ||
+                                siteText.includes(keyword) ||
                                 equipName.includes(keyword) ||
                                 displayName.includes(keyword) ||
                                 logContent.includes(keyword) ||
@@ -6769,6 +7045,7 @@ function doTaskSearch() {
 
                             const matchesKeyword = !keyword || (
                                 itemWorker.includes(keyword) ||
+                                siteText.includes(keyword) ||
                                 equipName.includes(keyword) ||
                                 displayName.includes(keyword) ||
                                 itemContent.includes(keyword) ||

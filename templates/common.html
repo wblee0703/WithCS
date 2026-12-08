@@ -403,6 +403,9 @@
                         <!-- 원본 작업 점검 구분 경로 -->
                     </div>
                     <div style="display: flex; gap: 6px; flex-shrink: 0;">
+                        <button id="btn-link-existing-extra-work" class="btn-blue-sm"
+                            style="padding: 3px 8px; font-size: 11px; text-align: center; flex-shrink: 0;"
+                            title="최초 작업 이후 등록된 작업을 이 작업의 추가작업으로 묶기">기존 작업 추가</button>
                         <button id="btn-move-to-extra-work-origin" class="btn-blue-sm"
                             style="padding: 3px 0; width: 46px; font-size: 11px; text-align: center; flex-shrink: 0;">이동</button>
                     </div>
@@ -413,9 +416,9 @@
                         <thead>
                             <tr>
                                 <th style="width: 80px;">구분</th>
-                                <th style="width: 100px;">작업일</th>
-                                <th style="width: 130px;">세부구분 3</th>
-                                <th>내용</th>
+                                <th style="width: 120px;">작업일</th>
+                                <th style="width: 100px;">작업 구분</th>
+                                <th>세부구분</th>
                             </tr>
                         </thead>
                         <tbody id="extra-work-history-body"></tbody>
@@ -434,6 +437,40 @@
                         </div>
                     </div>
                     <textarea id="extra-work-history-memo" class="input-dark" style="flex: 1; resize: none;"></textarea>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- [추가] 기존 작업을 추가작업으로 묶기 (최초 작업 이후 작업 중 아직 묶이지 않은 작업만) -->
+    <div id="link-extra-work-modal" class="modal-overlay" style="display: none; z-index: 20010;">
+        <div class="modal-window" style="width: 640px; max-width: 95vw;">
+            <div class="modal-header">
+                <h3>기존 작업을 추가작업으로 등록</h3>
+                <button class="btn-del-sm"
+                    onclick="document.getElementById('link-extra-work-modal').style.display='none'">✕</button>
+            </div>
+            <div class="modal-body" style="padding: 15px; display: flex; flex-direction: column; gap: 10px;">
+                <div style="font-size: 12px; color: var(--c-text-muted);">최초 작업일 이후에 등록된 작업 중 추가작업으로 묶이지 않은 작업만 표시됩니다.</div>
+                <div class="data-table-wrapper"
+                    style="margin: 0; max-height: 360px; overflow-y: auto; border: 1px solid var(--c-border); border-radius: 4px;">
+                    <table class="data-table" style="margin: 0; width: 100%;">
+                        <thead>
+                            <tr>
+                                <th style="width: 40px;"><input type="checkbox" id="link-extra-work-all" title="전체 선택"></th>
+                                <th style="width: 100px;">작업일</th>
+                                <th style="width: 90px;">작업 구분</th>
+                                <th>세부구분</th>
+                                <th style="width: 90px;">작업자</th>
+                            </tr>
+                        </thead>
+                        <tbody id="link-extra-work-body"></tbody>
+                    </table>
+                </div>
+                <div style="display: flex; justify-content: flex-end; gap: 6px;">
+                    <button type="button" id="btn-link-extra-work-confirm" class="btn-blue-sm" style="padding: 4px 12px; font-size: 12px;">추가</button>
+                    <button type="button" class="btn-gray-sm" style="padding: 4px 12px; font-size: 12px;"
+                        onclick="document.getElementById('link-extra-work-modal').style.display='none'">취소</button>
                 </div>
             </div>
         </div>
@@ -678,6 +715,9 @@
 
                 #task-search-start-date,
                 #task-search-end-date,
+                #task-search-site,
+                #task-search-model,
+                #task-search-equip,
                 #task-search-keyword-input {
                     height: 38px !important;
                     font-size: 14px !important;
@@ -702,9 +742,16 @@
                         <span>~</span>
                         <input type="date" id="task-search-end-date" class="input-dark" style="flex: 1;">
                     </div>
+                    <!-- [추가] 사업장 → 모델 → 장비 순차 필터 (사업장은 계정 사업장으로 자동 선택) -->
+                    <div class="form-row task-search-filter-row">
+                        <label class="form-label">필터</label>
+                        <select id="task-search-site" title="사업장"></select>
+                        <select id="task-search-model" title="모델"></select>
+                        <select id="task-search-equip" title="장비"></select>
+                    </div>
                     <div class="form-row">
                         <input type="text" id="task-search-keyword-input" class="input-dark" style="flex: 1;"
-                            placeholder="작업자, 장비(고객사 장비명), 내용 검색...">
+                            placeholder="사업장, 작업자, 장비(고객사 장비명), 내용 검색...">
                         <button id="btn-do-task-search" class="btn-blue-sm">검색</button>
                     </div>
                     <div id="task-search-results-container" class="data-table-wrapper">
@@ -1491,10 +1538,8 @@
             <td class="log-content"></td>
             <td class="log-add-work">
                 <div style="display: flex; justify-content: center; align-items: center; width: 100%; gap: 4px;">
-                    <button class="btn-blue-sm btn-add-extra-work"
-                        style="padding: 2px 8px; font-size: 11px;">추가</button>
                     <button class="btn-green-sm btn-view-extra-work"
-                        style="padding: 2px 8px; font-size: 11px; display: none;">확인</button>
+                        style="padding: 2px 8px; font-size: 11px;">확인</button>
                 </div>
             </td>
             <td class="log-issue-share">

@@ -4571,7 +4571,7 @@ function openRegisterScheduleModal(dateStr, presetData = null) {
                     partRow.style.display = 'none';
                 }
 
-                // [요청 반영] 추가 작업 등록 시 사업장, 장비, 구분, 세부구분, 세부구분2 비활성화 및 세부구분 3 편집 가능 설정
+                // [요청 반영] 추가 작업 등록 시 사업장·장비 비활성화 (작업 구분·세부구분은 변경 가능)
                 if (isAddWork) {
                     const rTypeSelect = document.getElementById('register-type-select');
                     const rDetailTypeSelect = document.getElementById('register-detail-type-select');
@@ -4585,9 +4585,9 @@ function openRegisterScheduleModal(dateStr, presetData = null) {
                         equipTrigger.style.pointerEvents = 'none';
                         equipTrigger.style.opacity = '0.7';
                     }
-                    if (rTypeSelect) rTypeSelect.disabled = true;
-                    if (rDetailTypeSelect) rDetailTypeSelect.disabled = true;
-                    if (rDetailType2Select) rDetailType2Select.disabled = true;
+                    if (rTypeSelect) rTypeSelect.disabled = false; // [수정] 추가 작업 등록 시 작업 구분·세부구분 변경 가능
+                    if (rDetailTypeSelect) rDetailTypeSelect.disabled = false; // [수정] 추가 작업 등록 시 작업 구분·세부구분 변경 가능
+                    if (rDetailType2Select) rDetailType2Select.disabled = false; // [수정] 추가 작업 등록 시 작업 구분·세부구분 변경 가능
 
                     if (rDetailType3Select) {
                         rDetailType3Select.disabled = false;
@@ -4620,9 +4620,9 @@ function openRegisterScheduleModal(dateStr, presetData = null) {
                 equipTrigger.style.pointerEvents = 'none';
                 equipTrigger.style.opacity = '0.7';
             }
-            if (rTypeSelect) rTypeSelect.disabled = true;
-            if (rDetailTypeSelect) rDetailTypeSelect.disabled = true;
-            if (rDetailType2Select) rDetailType2Select.disabled = true;
+            if (rTypeSelect) rTypeSelect.disabled = false; // [수정] 추가 작업 등록 시 작업 구분·세부구분 변경 가능
+            if (rDetailTypeSelect) rDetailTypeSelect.disabled = false; // [수정] 추가 작업 등록 시 작업 구분·세부구분 변경 가능
+            if (rDetailType2Select) rDetailType2Select.disabled = false; // [수정] 추가 작업 등록 시 작업 구분·세부구분 변경 가능
 
             if (rDetailType3Select) {
                 rDetailType3Select.disabled = false;
