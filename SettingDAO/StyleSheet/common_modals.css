@@ -1405,6 +1405,32 @@
         width: 95% !important;
     }
 
+    /* [추가] 추가 작업 내역 상단: 1줄 = Tracking 중 · 장비 이력 · 기존 작업 추가 · 이동, 2줄 = 사업장 > 모델 > 고객사 장비명 */
+    #extra-work-history-top {
+        flex-wrap: wrap;
+        justify-content: flex-start !important;
+        row-gap: 6px;
+    }
+    #extra-work-history-top #extra-work-history-path {
+        display: contents;
+    }
+    #extra-work-history-top .extra-work-tracking-badge {
+        order: 1;
+        margin: 0 !important;
+    }
+    #extra-work-history-top #extra-work-history-path > button {
+        order: 2;
+        margin: 0 !important;
+    }
+    #extra-work-history-top .extra-work-top-btns {
+        order: 3;
+    }
+    #extra-work-history-top .extra-work-path-text {
+        order: 4;
+        flex-basis: 100%;
+        word-break: break-all;
+    }
+
     /* 이관 내역 팝업창 검색 영역 모바일 배치 최적화 */
     .transfer-history-filter-wrapper {
         flex-direction: column !important;
@@ -1899,21 +1925,31 @@ input[type="date"]::-webkit-datetime-edit-year {
     height: auto !important;
     flex: none !important;
 }
-#detail-work-memo-structured {
+#detail-work-memo-structured,
+#extra-work-history-memo-structured {
     flex-direction: column;
     gap: 8px;
 }
-#detail-work-memo-structured .work-memo-section {
+/* [추가] 추가 작업 내역: 증상/원인/조치사항 칸이 메모 영역 높이 안에서 스크롤 */
+#extra-work-history-memo-structured {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+}
+#detail-work-memo-structured .work-memo-section,
+#extra-work-history-memo-structured .work-memo-section {
     display: flex;
     flex-direction: column;
     gap: 3px;
 }
-#detail-work-memo-structured .work-memo-section-label {
+#detail-work-memo-structured .work-memo-section-label,
+#extra-work-history-memo-structured .work-memo-section-label {
     font-size: 12px;
     font-weight: bold;
     color: var(--c-text-muted);
 }
-#detail-work-memo-structured .work-memo-section-input {
+#detail-work-memo-structured .work-memo-section-input,
+#extra-work-history-memo-structured .work-memo-section-input {
     width: 100%;
     min-height: 64px;
     resize: vertical;

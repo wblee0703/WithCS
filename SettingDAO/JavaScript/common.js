@@ -4746,10 +4746,42 @@ window.openExtraWorkHistoryModal = function (site, equip, originalLogId, opts = 
         }
     };
 
+    // [추가] 증상/원인/조치사항 형식으로 작성된 작업은 3칸으로 표시 (작업 상세 정보 창과 동일)
+    const memoSections = window.WORK_MEMO_SECTIONS || [
+        { key: 'symptom', label: '증상' }, { key: 'cause', label: '원인' }, { key: 'action', label: '조치사항' }
+    ];
+    let structBox = document.getElementById('extra-work-history-memo-structured');
+    if (!structBox && memoEl) {
+        structBox = document.createElement('div');
+        structBox.id = 'extra-work-history-memo-structured';
+        structBox.style.display = 'none';
+        structBox.innerHTML = memoSections.map(sec => `
+            <div class="work-memo-section">
+                <span class="work-memo-section-label">${sec.label}</span>
+                <textarea data-key="${sec.key}" class="work-memo-section-input" rows="3" spellcheck="false" placeholder="${sec.label} 입력"></textarea>
+            </div>`).join('');
+        memoEl.parentNode.insertBefore(structBox, memoEl);
+    }
+    const memoLabelEl = modal.querySelector('.form-label');
+    const applyMemoMode = (structured) => {
+        if (structBox) structBox.style.display = structured ? 'flex' : 'none';
+        if (memoEl) memoEl.style.display = structured ? 'none' : '';
+        if (memoLabelEl) memoLabelEl.textContent = structured ? '점검 결과 (증상 / 원인 / 조치사항)' : '점검 결과 / 메모';
+    };
+    // 현재 입력값 (메모 + 증상/원인/조치사항)
+    const readMemoValues = () => {
+        const v = { memo: memoEl ? memoEl.value : '' };
+        if (structBox) structBox.querySelectorAll('textarea[data-key]').forEach(t => { v[t.dataset.key] = t.value; });
+        return v;
+    };
+    const applyMemoValues = (target, v) => {
+        if (!target) return;
+        Object.keys(v).forEach(k => { target[k] = v[k]; });
+    };
+
     const setMemoState = (log) => {
         currentActiveLog = log;
         const memoVal = log.memo || '';
-        initialMemo = memoVal;
         if (memoEl) {
             memoEl.value = memoVal;
             if (!memoVal) {
@@ -4758,6 +4790,10 @@ window.openExtraWorkHistoryModal = function (site, equip, originalLogId, opts = 
                 memoEl.placeholder = '';
             }
         }
+        if (structBox) structBox.querySelectorAll('textarea[data-key]').forEach(t => { t.value = log[t.dataset.key] || ''; });
+        const hasParts = memoSections.some(sec => String(log[sec.key] || '').trim());
+        applyMemoMode(hasParts);
+        initialMemo = JSON.stringify(readMemoValues());
         hasUnsavedChanges = false;
         resetSaveButton();
     };
@@ -4772,18 +4808,17 @@ window.openExtraWorkHistoryModal = function (site, equip, originalLogId, opts = 
     };
 
     // 메모 필드 변경 감지 이벤트
-    if (memoEl) {
-        memoEl.oninput = () => {
-            const currentMemo = memoEl.value;
-            if (currentMemo !== initialMemo) {
-                hasUnsavedChanges = true;
-                activateSaveButton();
-            } else {
-                hasUnsavedChanges = false;
-                resetSaveButton();
-            }
-        };
-    }
+    const onMemoInput = () => {
+        if (JSON.stringify(readMemoValues()) !== initialMemo) {
+            hasUnsavedChanges = true;
+            activateSaveButton();
+        } else {
+            hasUnsavedChanges = false;
+            resetSaveButton();
+        }
+    };
+    if (memoEl) memoEl.oninput = onMemoInput;
+    if (structBox) structBox.querySelectorAll('textarea[data-key]').forEach(t => { t.oninput = onMemoInput; });
 
     // 모달창 상단 ✕ 닫기 버튼 오버라이드
     const closeBtn = modal.querySelector('.modal-header .btn-del-sm');
@@ -4799,7 +4834,7 @@ window.openExtraWorkHistoryModal = function (site, equip, originalLogId, opts = 
     // 메모 저장 트랜잭션 함수
     const saveMemoChanges = async () => {
         if (!currentActiveLog) return false;
-        const newMemoVal = memoEl.value;
+        const newVals = readMemoValues(); // [수정] 메모 + 증상/원인/조치사항 함께 저장
         const key = `details_${site}_${equip}`;
         const localData = JSON.parse(localStorage.getItem(key)) || {};
 
@@ -4811,7 +4846,7 @@ window.openExtraWorkHistoryModal = function (site, equip, originalLogId, opts = 
         if (isActiveMaint) {
             matchedItem = localData.maint.find(m => String(m.id) === String(currentActiveLog.id));
             if (matchedItem) {
-                matchedItem.memo = newMemoVal;
+                applyMemoValues(matchedItem, newVals);
                 payload.maint_upserts.push(matchedItem);
             }
         } else {
@@ -4820,11 +4855,11 @@ window.openExtraWorkHistoryModal = function (site, equip, originalLogId, opts = 
 
             if (!matchedItem && String(currentActiveLog.id) === String(parentLog.id)) {
                 matchedItem = { ...parentLog };
-                matchedItem.memo = newMemoVal;
+                applyMemoValues(matchedItem, newVals);
                 localData.logs.push(matchedItem);
                 payload.log_upserts.push(matchedItem);
             } else if (matchedItem) {
-                matchedItem.memo = newMemoVal;
+                applyMemoValues(matchedItem, newVals);
                 payload.log_upserts.push(matchedItem);
             }
         }
@@ -4842,17 +4877,17 @@ window.openExtraWorkHistoryModal = function (site, equip, originalLogId, opts = 
 
         localStorage.setItem(key, JSON.stringify(localData));
 
-        currentActiveLog.memo = newMemoVal;
+        applyMemoValues(currentActiveLog, newVals);
         if (String(currentActiveLog.id) === String(parentLog.id)) {
-            parentLog.memo = newMemoVal;
+            applyMemoValues(parentLog, newVals);
         } else {
             const logMatch = childLogs.find(l => String(l.id) === String(currentActiveLog.id));
-            if (logMatch) logMatch.memo = newMemoVal;
+            applyMemoValues(logMatch, newVals);
             const maintMatch = childMaints.find(m => String(m.id) === String(currentActiveLog.id));
-            if (maintMatch) maintMatch.memo = newMemoVal;
+            applyMemoValues(maintMatch, newVals);
         }
 
-        initialMemo = newMemoVal;
+        initialMemo = JSON.stringify(newVals);
         hasUnsavedChanges = false;
         resetSaveButton();
 
@@ -4919,7 +4954,12 @@ window.openExtraWorkHistoryModal = function (site, equip, originalLogId, opts = 
     const custEquipName = (data.setup && data.setup.custEquipName) ? data.setup.custEquipName : '';
     const pathText = [site, equipModel, custEquipName].filter(Boolean).join(' > ');
     if (pathEl) {
-        pathEl.textContent = pathText;
+        // [수정] 경로 글자를 span 으로 감쌈 (모바일에서 버튼 줄 아래 다음 줄로 배치)
+        pathEl.innerHTML = '';
+        const pathTextEl = document.createElement('span');
+        pathTextEl.className = 'extra-work-path-text';
+        pathTextEl.textContent = pathText;
+        pathEl.appendChild(pathTextEl);
         // [추가] 고객사 장비명 옆 '장비 이력' 버튼: Maint 메뉴에서 해당 장비 이력 열기
         const histBtn = document.createElement('button');
         histBtn.type = 'button';
