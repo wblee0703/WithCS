@@ -4716,6 +4716,7 @@ window.openExtraWorkHistoryModal = function (site, equip, originalLogId, opts = 
     // [추가] 추가 작업 메모 실시간 수정 및 미저장 변경사항 감지 상태 변수
     let hasUnsavedChanges = false;
     let initialMemo = '';
+    let initialVals = {}; // [추가] 창을 열 때 값 (바뀐 칸만 저장해서 기존 증상/원인/조치사항이 지워지지 않게)
     let currentActiveLog = parentLog;
     let pendingMoveFn = null;
 
@@ -4793,7 +4794,8 @@ window.openExtraWorkHistoryModal = function (site, equip, originalLogId, opts = 
         if (structBox) structBox.querySelectorAll('textarea[data-key]').forEach(t => { t.value = log[t.dataset.key] || ''; });
         const hasParts = memoSections.some(sec => String(log[sec.key] || '').trim());
         applyMemoMode(hasParts);
-        initialMemo = JSON.stringify(readMemoValues());
+        initialVals = readMemoValues();
+        initialMemo = JSON.stringify(initialVals);
         hasUnsavedChanges = false;
         resetSaveButton();
     };
@@ -4834,12 +4836,23 @@ window.openExtraWorkHistoryModal = function (site, equip, originalLogId, opts = 
     // 메모 저장 트랜잭션 함수
     const saveMemoChanges = async () => {
         if (!currentActiveLog) return false;
-        const newVals = readMemoValues(); // [수정] 메모 + 증상/원인/조치사항 함께 저장
+        // [수정] 메모 + 직접 고친 증상/원인/조치사항만 저장 (손대지 않은 칸은 보내지 않아 서버 기존 값 유지)
+        const curVals = readMemoValues();
+        const newVals = { memo: curVals.memo };
+        Object.keys(curVals).forEach(k => { if (k !== 'memo' && curVals[k] !== initialVals[k]) newVals[k] = curVals[k]; });
         const key = `details_${site}_${equip}`;
         const localData = JSON.parse(localStorage.getItem(key)) || {};
 
         let matchedItem = null;
         let payload = { log_upserts: [], maint_upserts: [] };
+
+        // [추가] 서버로 보내는 항목에서 이 창에서 고치지 않은 증상/원인/조치사항은 빼서 보냄
+        //  (브라우저에 남은 예전 값·빈 값이 서버의 기존 내용을 덮어쓰지 않도록)
+        const toSendItem = (item) => {
+            const out = { ...item };
+            memoSections.forEach(sec => { if (!(sec.key in newVals)) delete out[sec.key]; });
+            return out;
+        };
 
         const isActiveMaint = (currentActiveLog.source === 'maint') || (localData.maint && localData.maint.some(m => String(m.id) === String(currentActiveLog.id)));
 
@@ -4847,7 +4860,7 @@ window.openExtraWorkHistoryModal = function (site, equip, originalLogId, opts = 
             matchedItem = localData.maint.find(m => String(m.id) === String(currentActiveLog.id));
             if (matchedItem) {
                 applyMemoValues(matchedItem, newVals);
-                payload.maint_upserts.push(matchedItem);
+                payload.maint_upserts.push(toSendItem(matchedItem));
             }
         } else {
             if (!localData.logs) localData.logs = [];
@@ -4857,10 +4870,10 @@ window.openExtraWorkHistoryModal = function (site, equip, originalLogId, opts = 
                 matchedItem = { ...parentLog };
                 applyMemoValues(matchedItem, newVals);
                 localData.logs.push(matchedItem);
-                payload.log_upserts.push(matchedItem);
+                payload.log_upserts.push(toSendItem(matchedItem));
             } else if (matchedItem) {
                 applyMemoValues(matchedItem, newVals);
-                payload.log_upserts.push(matchedItem);
+                payload.log_upserts.push(toSendItem(matchedItem));
             }
         }
 
@@ -4887,7 +4900,8 @@ window.openExtraWorkHistoryModal = function (site, equip, originalLogId, opts = 
             applyMemoValues(maintMatch, newVals);
         }
 
-        initialMemo = JSON.stringify(newVals);
+        initialVals = curVals;
+        initialMemo = JSON.stringify(curVals);
         hasUnsavedChanges = false;
         resetSaveButton();
 

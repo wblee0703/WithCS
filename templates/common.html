@@ -425,12 +425,12 @@
                     </table>
                 </div>
                 <div style="display: flex; flex-direction: column; gap: 5px; height: 300px;">
-                    <div style="display: flex; justify-content: space-between; align-items: center;">
+                    <div id="extra-work-memo-head" style="display: flex; justify-content: space-between; align-items: center;">
                         <div style="display: flex; align-items: center;">
                             <label class="form-label" style="width: auto; margin-bottom: 0;">점검 결과 / 메모</label>
                             <button id="btn-save-extra-work-memo" class="btn-blue-sm" style="padding: 2px 10px; font-size: 11px; margin-left: 10px; background-color: var(--c-border); border: 1px solid var(--c-text-muted); color: var(--c-text-muted); cursor: not-allowed;" disabled>저장</button>
                         </div>
-                        <div style="font-size: 12px; color: var(--c-text);">
+                        <div class="extra-work-memo-worker" style="font-size: 12px; color: var(--c-text);">
                             <span style="color: var(--c-text-muted);">작업자:</span> <span id="extra-work-history-worker">-</span>
                             <span style="margin: 0 5px; color: var(--c-border);">|</span>
                             <span style="color: var(--c-text-muted);">공수:</span> <span id="extra-work-history-md">-</span>
@@ -1571,7 +1571,7 @@
     </template>
 
     <script src="{{ url_for('SettingDAO', filename='JavaScript/common_modals.js') }}?v=1.2.3-hist"></script>
-    <script src="{{ url_for('SettingDAO', filename='JavaScript/common.js') }}?v=1.6.5-sasite"></script>
+    <script src="{{ url_for('SettingDAO', filename='JavaScript/common.js') }}?v=1.6.6-memosafe"></script>
     <script src="{{ url_for('SettingDAO', filename='JavaScript/common_setup.js') }}?v=1.2.5-t4"></script>
     <script src="{{ url_for('SettingDAO', filename='JavaScript/chatbot.js') }}?v=1.5.2-t4"></script>
     <!-- 페이지별 추가 스크립트 -->

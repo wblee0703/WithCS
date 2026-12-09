@@ -17,6 +17,13 @@
 
     // Tracking 완료: Tracking 진행 후 정상화 완료된 작업 (완료 상태 + 레포트 존재)
     const TRACKED_STATUS = { key: 'tracked', label: '정상화완료', color: '#a371f7' }; // [수정] 명칭 'Tracking 완료' → '정상화완료'
+    // [추가] Tracking 현황 카드: Tracking 진행중(체크된 진행중/지연 작업) + 정상화 완료 작업
+    const TRACKING_OVERVIEW = { key: 'tracking', label: 'Tracking 현황', color: '#d29922' };
+    const isTrackingInProgress = (r) => !!(r.w.isFlagged && (r.w.status === 'progress' || r.w.status === 'overdue'));
+    function matchesStatus(r, key) {
+        if (key === TRACKING_OVERVIEW.key) return isTrackingInProgress(r) || r.vs === TRACKED_STATUS.key;
+        return r.vs === key;
+    }
 
     function statusInfo(key) {
         return key === 'tracked' ? TRACKED_STATUS : window.TRACKING_STATUS[key];
@@ -108,14 +115,26 @@
         if (!el) return;
         el.innerHTML = '';
         const S = window.TRACKING_STATUS;
-        const cards = [{ key: '', label: '전체', color: '#c9d1d9' }, S.done, S.progress, TRACKED_STATUS];
+        // [수정] '완료' 카드 → 'Tracking 현황' (Tracking 진행중 / 정상화 완료 건수를 함께 표시)
+        const cards = [{ key: '', label: '전체', color: '#c9d1d9' }, TRACKING_OVERVIEW, S.progress, TRACKED_STATUS];
         cards.forEach(c => {
-            const count = c.key ? baseRows.filter(r => r.vs === c.key).length : baseRows.length;
             const card = document.createElement('button');
             card.type = 'button';
             card.className = 'tracking-summary-card' + (state.status === c.key ? ' active' : '');
             card.style.setProperty('--lv-color', c.color);
-            card.innerHTML = `<span class="tracking-summary-label">${c.label}</span><span class="tracking-summary-count">${count}</span>`;
+            if (c.key === TRACKING_OVERVIEW.key) {
+                const onCount = baseRows.filter(isTrackingInProgress).length;
+                const closedCount = baseRows.filter(r => r.vs === TRACKED_STATUS.key).length;
+                card.title = `Tracking 진행중 ${onCount}건 / 정상화 완료 ${closedCount}건`;
+                card.innerHTML = `<span class="tracking-summary-label">${c.label}</span>` +
+                    `<span class="tracking-summary-count tracking-summary-pair">` +
+                    `<span style="color:${S.progress.color}">${onCount}</span><span class="tracking-summary-pair-sep">/</span>` +
+                    `<span style="color:${TRACKED_STATUS.color}">${closedCount}</span></span>` +
+                    `<span class="tracking-summary-sub">진행중 / 완료</span>`;
+            } else {
+                const count = c.key ? baseRows.filter(r => r.vs === c.key).length : baseRows.length;
+                card.innerHTML = `<span class="tracking-summary-label">${c.label}</span><span class="tracking-summary-count">${count}</span>`;
+            }
             card.dataset.key = c.key;
             card.onclick = () => {
                 state.status = (state.status === c.key) ? '' : c.key;
@@ -232,7 +251,7 @@
         const tbody = document.getElementById('tracking-tbody');
         if (!tbody) return;
         const baseRows = lastBaseRows;
-        const rows = state.status ? baseRows.filter(r => r.vs === state.status) : baseRows;
+        const rows = state.status ? baseRows.filter(r => matchesStatus(r, state.status)) : baseRows;
         const isLoggedIn = sessionStorage.getItem('isLoggedIn') === 'true';
         const userRole = sessionStorage.getItem('userRole');
         const isAdmin = isLoggedIn && (userRole === 'admin' || userRole === 'superadmin');
@@ -1204,12 +1223,17 @@
                 <td class="c">${i + 1}</td><td>${v(p.code)}</td><td class="spec">${v(p.spec)}</td><td>${v(p.partno)}</td><td class="c">${esc(p.qty)}</td>
             </tr>`).join('');
 
+        // [추가] 증상/원인/조치사항 형식으로 작성된 작업은 조치사항을 작업 내용으로 표시
+        const logContent = (l) => {
+            const hasParts = ['symptom', 'cause', 'action'].some(k => String(l[k] || '').trim());
+            const action = String(l.action || '').trim();
+            return (hasParts && action) ? action : (l.content || '');
+        };
         const logRows = logs.map((l, i) => `
             <tr>
                 <td class="c">${i === 0 ? '최초' : '추가 ' + i}</td>
                 <td class="c">${v(l.date)}</td>
-                <td>${v([l.type, window.formatTrackingDetailType(l)].filter(Boolean).join(' > '))}</td>
-                <td>${v(l.content)}</td>
+                <td>${nl2br(logContent(l))}</td>
                 <td class="c">${v(l.worker)}</td>
             </tr>`).join('');
 
@@ -1277,8 +1301,8 @@
 
     <h2>작업 이력</h2>
     <table>
-        <tr><th class="c" style="width:52px">구분</th><th class="c" style="width:80px">작업일</th><th style="width:30%">작업 구분</th><th>작업 내용</th><th class="c" style="width:80px">작업자</th></tr>
-        ${logRows || '<tr><td colspan="5" class="c">작업 이력이 없습니다.</td></tr>'}
+        <tr><th class="c" style="width:52px">구분</th><th class="c" style="width:80px">작업일</th><th>작업 내용</th><th class="c" style="width:80px">작업자</th></tr>
+        ${logRows || '<tr><td colspan="4" class="c">작업 이력이 없습니다.</td></tr>'}
     </table>
 
     <div class="foot">최종 수정: ${v(report.updatedBy)} (${v(report.updatedAt)})</div>

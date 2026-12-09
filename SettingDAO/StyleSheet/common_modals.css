@@ -1431,6 +1431,20 @@
         word-break: break-all;
     }
 
+    /* [추가] 추가 작업 내역 점검 결과: 1줄 = 제목 + 저장 버튼, 2줄 = 작업자 | 공수 */
+    #extra-work-memo-head {
+        flex-wrap: wrap;
+        row-gap: 4px;
+    }
+    #extra-work-memo-head .extra-work-memo-worker {
+        flex-basis: 100%;
+    }
+    /* 제목은 왼쪽, 저장 버튼은 오른쪽 끝 */
+    #extra-work-memo-head > div:first-child {
+        flex: 1 1 100%;
+        justify-content: space-between;
+    }
+
     /* 이관 내역 팝업창 검색 영역 모바일 배치 최적화 */
     .transfer-history-filter-wrapper {
         flex-direction: column !important;

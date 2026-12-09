@@ -352,6 +352,24 @@
     color: var(--c-text-muted);
 }
 
+/* [추가] Tracking 현황 카드: 진행중 / 정상화 완료 건수 */
+.tracking-summary-pair-sep {
+    margin: 0 4px;
+    color: var(--c-text-muted);
+    font-weight: 400;
+}
+.tracking-summary-card .tracking-summary-sub {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 100%;
+}
+@media (max-width: 768px) {
+    .tracking-summary-card .tracking-summary-sub {
+        font-size: 10px;
+    }
+}
+
 .btn-tracking-open {
     padding: 4px 8px;
     font-size: 11px;
