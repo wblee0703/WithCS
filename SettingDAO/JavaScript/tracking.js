@@ -1223,11 +1223,12 @@
                 <td class="c">${i + 1}</td><td>${v(p.code)}</td><td class="spec">${v(p.spec)}</td><td>${v(p.partno)}</td><td class="c">${esc(p.qty)}</td>
             </tr>`).join('');
 
-        // [추가] 증상/원인/조치사항 형식으로 작성된 작업은 조치사항을 작업 내용으로 표시
+        // [수정] 작업 내용 칸에는 점검 결과를 표시 (표시만 바꾸고 저장 데이터는 그대로)
+        //  - 증상/원인/조치사항으로 기록한 작업: 조치사항 / 메모로 기록한 작업: 메모
         const logContent = (l) => {
             const hasParts = ['symptom', 'cause', 'action'].some(k => String(l[k] || '').trim());
             const action = String(l.action || '').trim();
-            return (hasParts && action) ? action : (l.content || '');
+            return (hasParts && action) ? action : String(l.memo || '').trim();
         };
         const logRows = logs.map((l, i) => `
             <tr>
