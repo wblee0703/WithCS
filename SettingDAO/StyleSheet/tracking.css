@@ -617,6 +617,42 @@
     }
 }
 
+/* 레포트 창 하단 작업 이력 (접기/펼치기) */
+.tracking-report-logs-title {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+/* PC: 건수 바로 옆 / 모바일: 오른쪽 끝 */
+.tracking-report-logs-toggle {
+    margin-left: 4px;
+}
+
+@media (max-width: 768px) {
+    .tracking-report-logs-toggle {
+        margin-left: auto;
+    }
+}
+
+.tracking-logs-table td.tracking-logs-content {
+    white-space: normal;
+    word-break: break-all;
+    text-overflow: clip;
+}
+
+.tracking-logs-table td.c {
+    white-space: nowrap;
+}
+
+/* 작업자: 잘리지 않고 줄바꿈 */
+.tracking-logs-table td.tracking-logs-worker {
+    white-space: normal;
+    word-break: keep-all;
+    overflow-wrap: anywhere;
+    text-overflow: clip;
+}
+
 .tracking-report-meta {
     font-size: 11px;
     color: var(--c-text-muted);
@@ -661,6 +697,14 @@
     .tracking-report-basic {
         grid-template-columns: repeat(2, minmax(0, 1fr));
     }
+
+    /* 모바일 작업 이력: 구분·작업일·작업자 칸을 줄여 작업 내용 칸 확보 */
+    .tracking-logs-table th:nth-child(1) { width: 55px !important; }
+    .tracking-logs-ga { display: none; } /* 모바일: '추가 1' → '추 1' */
+    .tracking-logs-table th:nth-child(2) { width: 88px !important; }
+    .tracking-logs-table th:nth-child(4) { width: 60px !important; }
+    .tracking-logs-table th,
+    .tracking-logs-table td { padding: 4px 5px; }
 }
 
 .tracking-nowrap {

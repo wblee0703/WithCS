@@ -546,7 +546,7 @@
     const BASIC_FIELDS = [
         ['startDate', '최초 작업일'], ['site', '사업장'], ['location', '설치 위치'],
         ['modelAbbr', '장비'], ['serial', 'S/N'], ['custEquipName', '고객사 장비명'],
-        ['type', '작업 구분'], ['detailType', '세부 구분'], ['workers', '작업자']
+        ['workers', '작업자', true] // 작업 구분·세부 구분은 표시 안 함, 작업자는 맨 아래 줄 전체 너비
     ];
 
     /* ---------------- 필요물품 (물품 관리 항목 선택) ---------------- */
@@ -749,6 +749,8 @@
                     <span class="k">${label}</span><span class="v">${esc(basic[k] === '' || basic[k] == null ? '-' : basic[k])}</span>
                 </div>`).join('');
 
+        renderReportLogs(w); // 하단 작업 이력 (접힌 상태)
+
         // 작업 이력(최초 작업 + 추가작업)의 증상/원인/조치사항을 레포트 칸에 맞춰 넣음
         //  - 증상 → 증상, 원인 → 추정 원인, 조치사항 → 조치사항
         //  - 여러 작업에 기록이 있으면 [작업일] 을 붙여 날짜순으로 이어 씀
@@ -843,6 +845,7 @@
         if (!modal) return;
         modal.classList.toggle('tr-locked', locked);
         modal.querySelectorAll('.modal-body input, .modal-body textarea, .modal-body select, .modal-body button').forEach(el => {
+            if (el.id === 'btn-tracking-report-logs-toggle') return; // 작업 이력 펼치기/접기는 잠금과 무관하게 항상 사용
             if (locked) {
                 if (el.dataset.trLock) return;
                 el.dataset.trLock = '1';
@@ -1209,6 +1212,51 @@
         toastTimer = setTimeout(() => toast.classList.remove('show'), 2000);
     }
 
+    // [수정] 작업 이력의 작업 내용 칸에는 점검 결과를 표시 (표시만 바꾸고 저장 데이터는 그대로)
+    //  - 증상/원인/조치사항으로 기록한 작업: 조치사항 / 메모로 기록한 작업: 메모
+    //  - PDF·이미지와 레포트 창 작업 이력이 같은 내용을 쓰도록 공용
+    function logContent(l) {
+        const hasParts = ['symptom', 'cause', 'action'].some(k => String(l[k] || '').trim());
+        const action = String(l.action || '').trim();
+        return (hasParts && action) ? action : String(l.memo || '').trim();
+    }
+
+    // 레포트 창 하단 작업 이력 (PDF와 같은 내용, 열 때마다 접힌 상태로 시작)
+    function renderReportLogs(w) {
+        const tbody = document.getElementById('tracking-report-logs-tbody');
+        if (!tbody) return;
+        const logs = familyLogsOf(w);
+        const v = s => esc(s === '' || s == null ? '-' : s);
+        tbody.innerHTML = logs.length
+            ? logs.map((l, i) => `
+                <tr>
+                    <td class="c">${i === 0 ? '최초' : '추<span class="tracking-logs-ga">가</span> ' + i}</td>
+                    <td class="c">${v(l.date)}</td>
+                    <td class="tracking-logs-content">${esc(logContent(l) || '-').replace(/\n/g, '<br>')}</td>
+                    <td class="c tracking-logs-worker">${v(l.worker)}</td>
+                </tr>`).join('')
+            : '<tr><td colspan="4" class="tracking-parts-empty">작업 이력이 없습니다.</td></tr>';
+        const cnt = document.getElementById('tracking-report-logs-count');
+        if (cnt) cnt.textContent = `${logs.length}건`;
+        setReportLogsOpen(false);
+    }
+
+    function setReportLogsOpen(open) {
+        const box = document.getElementById('tracking-report-logs');
+        const btn = document.getElementById('btn-tracking-report-logs-toggle');
+        if (box) box.hidden = !open;
+        if (btn) {
+            btn.textContent = open ? '접기 ▲' : '펼치기 ▼';
+            btn.setAttribute('aria-expanded', String(open));
+        }
+    }
+
+    document.addEventListener('click', (e) => {
+        if (!e.target.closest('#btn-tracking-report-logs-toggle')) return;
+        const box = document.getElementById('tracking-report-logs');
+        setReportLogsOpen(!!(box && box.hidden));
+    });
+
     // targetWin: 클릭 시점에 미리 열어둔 창 (비동기 저장 후 팝업 차단 방지)
     // PDF 출력 / 이미지 복사 공용: 레포트 출력용 HTML 생성
     function buildReportHtml(w, disp, report) {
@@ -1223,13 +1271,6 @@
                 <td class="c">${i + 1}</td><td>${v(p.code)}</td><td class="spec">${v(p.spec)}</td><td>${v(p.partno)}</td><td class="c">${esc(p.qty)}</td>
             </tr>`).join('');
 
-        // [수정] 작업 내용 칸에는 점검 결과를 표시 (표시만 바꾸고 저장 데이터는 그대로)
-        //  - 증상/원인/조치사항으로 기록한 작업: 조치사항 / 메모로 기록한 작업: 메모
-        const logContent = (l) => {
-            const hasParts = ['symptom', 'cause', 'action'].some(k => String(l[k] || '').trim());
-            const action = String(l.action || '').trim();
-            return (hasParts && action) ? action : String(l.memo || '').trim();
-        };
         const logRows = logs.map((l, i) => `
             <tr>
                 <td class="c">${i === 0 ? '최초' : '추가 ' + i}</td>
@@ -1279,7 +1320,7 @@
     <table class="info">
         <tr><th>최초 작업일</th><td>${v(basic.startDate)}</td><th>사업장</th><td>${v(basic.site)}</td><th>설치 위치</th><td>${v(basic.location)}</td></tr>
         <tr><th>장비</th><td>${v(basic.model)}${basic.modelAbbr && basic.modelAbbr !== basic.model ? ' (' + v(basic.modelAbbr) + ')' : ''}</td><th>S/N</th><td>${v(basic.serial)}</td><th>고객사 장비명</th><td>${v(basic.custEquipName)}</td></tr>
-        <tr><th>작업 구분</th><td>${v(basic.type)}</td><th>세부 구분</th><td>${v(basic.detailType)}</td><th>작업자</th><td>${v(basic.workers)}</td></tr>
+        <tr><th>작업자</th><td colspan="5">${v(basic.workers)}</td></tr>
     </table>
 
     <h2>레포트 내용${report.closedAt ? ` <span style="font-weight:400;font-size:11px;color:#666">(정상화 완료 ${esc(report.closedAt)} · ${esc(report.closedBy || '-')})</span>` : ''}</h2>

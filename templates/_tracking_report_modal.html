@@ -90,6 +90,20 @@
                     <textarea id="tracking-report-discussion" class="input-dark" rows="2" placeholder="고객사·내부 협의 내용, 일정 협의 등"></textarea>
                 </div>
             </div>
+
+            <!-- 작업 이력 (PDF와 같은 내용, 처음엔 접힘) -->
+            <div class="tracking-report-section-title tracking-report-logs-title">
+                작업 이력 <span class="tracking-report-hint" id="tracking-report-logs-count"></span>
+                <button type="button" class="btn-gray-sm tracking-report-logs-toggle" id="btn-tracking-report-logs-toggle" aria-expanded="false">펼치기 ▼</button>
+            </div>
+            <div class="tracking-report-logs" id="tracking-report-logs" hidden>
+                <table class="tracking-parts-table tracking-logs-table">
+                    <thead>
+                        <tr><th class="c" style="width: 64px;">구분</th><th class="c" style="width: 90px;">작업일</th><th>작업 내용</th><th class="c" style="width: 120px;">작업자</th></tr>
+                    </thead>
+                    <tbody id="tracking-report-logs-tbody"></tbody>
+                </table>
+            </div>
             <div class="tracking-report-meta" id="tracking-report-meta"></div>
         </div>
         <!-- [수정] 맨 아래는 [취소]만 (저장 알림은 이 줄 왼쪽에 잠깐 표시) -->
