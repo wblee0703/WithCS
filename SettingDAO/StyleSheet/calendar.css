@@ -338,6 +338,11 @@
     text-align: center;
 }
 
+/* [요청] 화이트 모드: 검색 글씨 검은색 */
+html[data-theme="light"] #calendar-search {
+    color: #000;
+}
+
 #btn-search-filter {
     margin-left: 5px;
     padding: 5px 8px;

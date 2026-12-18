@@ -27,9 +27,13 @@ body {
 
 .logo-text {
     letter-spacing: 10px;
-    color: #222;
+    color: #fff; /* [요청] 블랙 모드: 흰색 */
     font-weight: 700; /* [요청] 굵게 (기존 100) */
     font-size: 12px;
+}
+/* 화이트 모드에서는 기존 색 유지 */
+html[data-theme="light"] .logo-text {
+    color: #222;
 }
 
 /* ==========================================================================

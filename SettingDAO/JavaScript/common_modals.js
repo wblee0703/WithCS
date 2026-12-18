@@ -1244,17 +1244,10 @@ function openEventDetailModal(site, equip, id, isCompleted, options = {}) {
             }
         }
 
-        // [요청 반영] 추가 작업 상세 정보 모달일 때 구분, 세부구분, 세부구분2 비활성화
-        const isAddWorkDetail = !!(item.originalLogId || item.original_log_id || item.add_work_log_id);
-        if (isAddWorkDetail) {
-            if (typeSelect) typeSelect.disabled = true;
-            if (detailTypeSelect) detailTypeSelect.disabled = true;
-            if (detailType2Select) detailType2Select.disabled = true;
-        } else {
-            if (typeSelect) typeSelect.disabled = false;
-            if (detailTypeSelect) detailTypeSelect.disabled = false;
-            if (detailType2Select) detailType2Select.disabled = false;
-        }
+        // [요청] 추가 작업 상세 정보 모달에서도 구분, 세부구분, 세부구분2 수정 가능
+        if (typeSelect) typeSelect.disabled = false;
+        if (detailTypeSelect) detailTypeSelect.disabled = false;
+        if (detailType2Select) detailType2Select.disabled = false;
 
         workerInput.disabled = false;
         if (trigger) {

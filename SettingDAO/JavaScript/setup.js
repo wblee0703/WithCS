@@ -1256,8 +1256,9 @@ function selectSetupLog(id) {
         }
     }
 
-    // [추가] 셋업 물품 카드 구성 및 렌더링 (메모창 좌측 배치)
-    const memoInput = document.getElementById('setup-log-detail-memo');
+    // [추가] 셋업 물품 카드 구성 및 렌더링
+    // [요청] 셋업 물품은 셋업 이슈 줄(셋업 이슈 입력창 좌측)에 배치, 작업 내용은 전체 너비로 표시
+    const memoInput = document.getElementById('setup-equip-issue-memo');
     let replacedPartsContainer = document.getElementById('setup-replaced-parts-container');
 
     if (memoInput && !replacedPartsContainer) {
