@@ -4573,6 +4573,126 @@ def relink_history():
         db.session.rollback()
         return jsonify({"status": "fail", "message": f"복구 중 오류: {e}"}), 500
 
+# [추가] ADMIN > 점검 구분 관리: 세부 구분 1·2·3 추가/이름 수정/삭제/순서 변경을 check_type_category 테이블에 바로 저장
+#  - 표 전체를 지우고 다시 쓰지 않고, 해당 줄만 추가·수정·삭제 (순서는 sort_order 만 갱신)
+#  - 작업 이력(maint_log)에 이미 저장된 구분 값은 건드리지 않음
+#  - level 1: type_detail / 2: type_detail2 / 3: type_detail3 (2·3은 비정기에서 사용)
+_CHECK_TYPE_LEVEL_COLS = {1: 'type_detail', 2: 'type_detail2', 3: 'type_detail3'}
+
+@app.route('/api/admin/check_type_category', methods=['POST'])
+@admin_required
+def admin_check_type_category_op():
+    data = request.json or {}
+    op = str(data.get('op') or '').strip()
+    try:
+        level = int(data.get('level') or 0)
+    except (TypeError, ValueError):
+        level = 0
+    check_type = str(data.get('check_type') or '').strip()
+    d1 = str(data.get('d1') or '').strip()
+    d2 = str(data.get('d2') or '').strip()
+    value = str(data.get('value') or '').strip()
+    new_value = str(data.get('new_value') or '').strip()
+
+    if op not in ('add', 'rename', 'delete', 'reorder') or level not in _CHECK_TYPE_LEVEL_COLS or not check_type:
+        return jsonify({"status": "fail", "message": "잘못된 요청입니다."}), 400
+    if (level >= 2 and not d1) or (level == 3 and not d2):
+        return jsonify({"status": "fail", "message": "상위 구분을 먼저 선택해주세요."}), 400
+    if op != 'reorder' and not value:
+        return jsonify({"status": "fail", "message": "분류명을 입력해주세요."}), 400
+    if op == 'rename' and not new_value:
+        return jsonify({"status": "fail", "message": "새 분류명을 입력해주세요."}), 400
+    for v in (value, new_value):
+        if len(v) > 100:
+            return jsonify({"status": "fail", "message": "분류명은 100자 이내로 입력해주세요."}), 400
+
+    col = _CHECK_TYPE_LEVEL_COLS[level]
+    deeper = [c for lv, c in _CHECK_TYPE_LEVEL_COLS.items() if lv > level]
+
+    def in_parent(r):
+        if (r.check_type or '') != check_type:
+            return False
+        if level >= 2 and (r.type_detail or '') != d1:
+            return False
+        if level == 3 and (r.type_detail2 or '') != d2:
+            return False
+        return True
+
+    try:
+        rows = CheckTypeCategory.query.order_by(CheckTypeCategory.sort_order, CheckTypeCategory.id).all()
+        group = [r for r in rows if in_parent(r)]
+        names = []
+        for r in group:
+            n = getattr(r, col) or ''
+            if n and n not in names:
+                names.append(n)
+
+        if op == 'add':
+            if value in names:
+                return jsonify({"status": "fail", "message": "이미 존재하는 분류입니다."}), 400
+            # 상위 구분만 있고 하위가 비어 있는 자리 표시 줄이 있으면 그 줄에 채움 (위치 유지)
+            holder = next((r for r in group if not (getattr(r, col) or '')), None) if level > 1 else None
+            if holder:
+                setattr(holder, col, value)
+            else:
+                new_row = CheckTypeCategory(check_type=check_type, type_detail=d1 if level >= 2 else value,
+                                            type_detail2=(d2 if level == 3 else value) if level >= 2 else '',
+                                            type_detail3=value if level == 3 else '', sort_order=0)
+                db.session.add(new_row)
+                # 같은 상위 구분의 마지막 줄 바로 뒤에 오도록 순서 배치
+                if group:
+                    pos = rows.index(group[-1]) + 1
+                else:
+                    same_type = [i for i, r in enumerate(rows) if (r.check_type or '') == check_type]
+                    pos = (same_type[-1] + 1) if same_type else len(rows)
+                rows.insert(pos, new_row)
+
+        elif op == 'rename':
+            if value not in names:
+                return jsonify({"status": "fail", "message": "수정할 분류를 찾을 수 없습니다."}), 404
+            if new_value != value and new_value in names:
+                return jsonify({"status": "fail", "message": "이미 존재하는 분류명입니다."}), 400
+            for r in group:
+                if (getattr(r, col) or '') == value:
+                    setattr(r, col, new_value)
+
+        elif op == 'delete':
+            targets = [r for r in group if (getattr(r, col) or '') == value]
+            if not targets:
+                return jsonify({"status": "fail", "message": "삭제할 분류를 찾을 수 없습니다."}), 404
+            remaining = [r for r in group if r not in targets]
+            if level > 1 and not remaining:
+                # 상위 구분이 사라지지 않도록 첫 줄을 자리 표시 줄(하위 비움)로 남김
+                keep = targets.pop(0)
+                setattr(keep, col, '')
+                for c in deeper:
+                    setattr(keep, c, '')
+            for r in targets:
+                db.session.delete(r)
+                rows.remove(r)
+
+        elif op == 'reorder':
+            order = [str(x or '').strip() for x in (data.get('order') or []) if str(x or '').strip()]
+            rank = {n: i for i, n in enumerate(order)}
+            slots = [i for i, r in enumerate(rows) if in_parent(r)]
+            ordered = sorted((rows[i] for i in slots),
+                             key=lambda r: rank.get(getattr(r, col) or '', len(rank)))  # 같은 이름 줄끼리는 기존 순서 유지
+            for i, r in zip(slots, ordered):
+                rows[i] = r
+
+        # 바뀐 줄만 sort_order 갱신
+        for i, r in enumerate(rows, 1):
+            if r.sort_order != i:
+                r.sort_order = i
+        db.session.commit()
+
+        rows = CheckTypeCategory.query.order_by(CheckTypeCategory.sort_order, CheckTypeCategory.id).all()
+        return jsonify({"status": "success", "list": [r.to_dict() for r in rows]})
+    except Exception as e:
+        db.session.rollback()
+        app.logger.error(f"Check type category op error ({op} L{level}): {e}", exc_info=True)
+        return jsonify({"status": "fail", "message": "저장 중 오류가 발생했습니다."}), 500
+
 @app.route('/api/admin/crud', methods=['POST'])
 @login_required
 @limiter.exempt

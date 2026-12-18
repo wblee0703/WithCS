@@ -4696,6 +4696,11 @@ function setupCheckTypeMgmt() {
     loadCheckTypeCategories3();
     loadCheckTypeItems();
     migrateCheckTypeItemsForIrregularOthers();
+    // [추가] 서버 목록(check_type_category)을 기준으로 화면 데이터 구성
+    try {
+        const serverList = JSON.parse(localStorage.getItem('check_type_category_list'));
+        if (Array.isArray(serverList) && serverList.length) applyCheckTypeCategoryRows(serverList);
+    } catch (e) { }
 
     const siteSelect = document.getElementById('check-type-site-filter');
     if (siteSelect) {
@@ -4827,8 +4832,9 @@ function setupCheckTypeMgmt() {
 
             if (checkTypeCategoriesData[key].includes(val)) return alert('이미 존재하는 분류입니다.');
 
-            checkTypeCategoriesData[key].push(val);
-            await saveCheckTypeCategories();
+            // [수정] 서버(check_type_category)에 저장
+            const ok = await saveCheckTypeCategoryOp({ op: 'add', level: 1, check_type: currentCheckTypeCategory, value: val });
+            if (!ok) return;
             addSystemLog('ADD_CHECK_CATEGORY', currentCheckTypeEquipKey, `분류 추가: ${currentCheckTypeCategory} > ${val}`);
             renderCheckTypeSubCategoryList();
             inputSub.value = '';
@@ -5007,6 +5013,76 @@ function loadCheckTypeCategories() {
     }
 }
 
+// [추가] 서버(check_type_category 테이블) 목록으로 점검 구분 데이터 다시 구성
+//  - 작업 등록 창 등이 읽는 서버 형식 키(check_type_categories / 2 / 3, check_type_category_list) 갱신
+//  - ADMIN 화면이 쓰는 COMMON:: 키도 서버 목록 기준으로 다시 만듦 (브라우저에만 있던 값은 버림)
+const CHECK_TYPE_FIXED_TYPES = ['정기', '비정기', '고객대응', '용액제조', '온라인점검'];
+function applyCheckTypeCategoryRows(list) {
+    if (!Array.isArray(list)) return false;
+    const push = (obj, k, v) => {
+        if (!obj[k]) obj[k] = [];
+        if (v && !obj[k].includes(v)) obj[k].push(v);
+    };
+    const dict1 = {}, dict2 = {}, dict3 = {};
+    const common1 = {}, common2 = {}, common3 = {};
+    CHECK_TYPE_FIXED_TYPES.forEach(t => { common1[`COMMON::${t}`] = []; });
+    list.forEach(r => {
+        const t = r.check_type || '', a = r.type_detail || '', b = r.type_detail2 || '', c = r.type_detail3 || '';
+        if (!t) return;
+        if (a) { push(dict1, t, a); push(common1, `COMMON::${t}`, a); }
+        if (a && b) push(dict2, a, b);
+        if (b && c) push(dict3, b, c);
+        if (t === '비정기' && a) {
+            push(common2, `COMMON::${t}::${a}`, b);
+            if (b) push(common3, `COMMON::${t}::${a}::${b}`, c);
+        }
+    });
+    localStorage.setItem('check_type_category_list', JSON.stringify(list));
+
+    // 예전 장비별 키(사업장::장비::...)는 그대로 두고, 서버 형식 키와 COMMON:: 키만 새 값으로 교체
+    const rebuild = (oldObj, serverDict, commonDict) => {
+        const next = {};
+        Object.keys(oldObj || {}).forEach(k => {
+            if (k.includes('::') && !k.startsWith('COMMON::')) next[k] = oldObj[k];
+        });
+        return Object.assign(next, serverDict, commonDict);
+    };
+    checkTypeCategoriesData = rebuild(checkTypeCategoriesData, dict1, common1);
+    checkTypeCategories2Data = rebuild(checkTypeCategories2Data, dict2, common2);
+    checkTypeCategories3Data = rebuild(checkTypeCategories3Data, dict3, common3);
+    saveCheckTypeCategories();
+    saveCheckTypeCategories2();
+    saveCheckTypeCategories3();
+    return true;
+}
+
+// [추가] 점검 구분 변경을 서버에 저장 (성공하면 서버 목록으로 화면 데이터 갱신)
+//  payload: { op: 'add'|'rename'|'delete'|'reorder', level: 1|2|3, check_type, d1, d2, value, new_value, order }
+async function saveCheckTypeCategoryOp(payload) {
+    if (!isUserAdminRole()) {
+        alert('일반 계정은 조회만 가능하며, 등록/수정/삭제 권한이 없습니다.');
+        return false;
+    }
+    try {
+        const res = await fetch('/api/admin/check_type_category', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCookie('csrf_token') },
+            body: JSON.stringify(payload)
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || data.status !== 'success') {
+            alert(`점검 구분 저장에 실패했습니다.\n사유: ${data.message || '알 수 없음'}`);
+            return false;
+        }
+        applyCheckTypeCategoryRows(data.list);
+        return true;
+    } catch (e) {
+        console.error('Check type save failed:', e);
+        alert('서버와의 통신에 실패했습니다. 네트워크 상태를 확인해주세요.');
+        return false;
+    }
+}
+
 // ==========================================================================
 // 세부구분 2 (비정기) 전용 패널 및 데이터 함수
 // ==========================================================================
@@ -5038,7 +5114,7 @@ function ensureSubCategory2Panel() {
         }
 
         if (btnAdd && input) {
-            btnAdd.addEventListener('click', () => {
+            btnAdd.addEventListener('click', async () => {
                 if (!currentCheckTypeEquipKey || !currentCheckTypeCategory || !currentCheckTypeSubCategory) return;
                 const val = input.value.trim();
                 if (!val) return alert('분류명을 입력해주세요.');
@@ -5048,8 +5124,9 @@ function ensureSubCategory2Panel() {
 
                 if (checkTypeCategories2Data[key].includes(val)) return alert('이미 존재하는 분류입니다.');
 
-                checkTypeCategories2Data[key].push(val);
-                saveCheckTypeCategories2();
+                // [수정] 서버(check_type_category)에 저장
+                const ok = await saveCheckTypeCategoryOp({ op: 'add', level: 2, check_type: currentCheckTypeCategory, d1: currentCheckTypeSubCategory, value: val });
+                if (!ok) return;
                 addSystemLog('ADD_CHECK_CATEGORY', currentCheckTypeEquipKey, `세부구분2 추가: ${currentCheckTypeCategory} > ${currentCheckTypeSubCategory} > ${val}`);
                 renderCheckTypeSubCategory2List();
                 input.value = '';
@@ -5107,7 +5184,7 @@ function ensureSubCategory3Panel() {
         }
 
         if (btnAdd && input) {
-            btnAdd.addEventListener('click', () => {
+            btnAdd.addEventListener('click', async () => {
                 if (!currentCheckTypeEquipKey || !currentCheckTypeCategory || !currentCheckTypeSubCategory || !currentCheckTypeSubCategory2) return;
                 const val = input.value.trim();
                 if (!val) return alert('분류명을 입력해주세요.');
@@ -5117,8 +5194,9 @@ function ensureSubCategory3Panel() {
 
                 if (checkTypeCategories3Data[key].includes(val)) return alert('이미 존재하는 분류입니다.');
 
-                checkTypeCategories3Data[key].push(val);
-                saveCheckTypeCategories3();
+                // [수정] 서버(check_type_category)에 저장
+                const ok = await saveCheckTypeCategoryOp({ op: 'add', level: 3, check_type: currentCheckTypeCategory, d1: currentCheckTypeSubCategory, d2: currentCheckTypeSubCategory2, value: val });
+                if (!ok) return;
                 addSystemLog('ADD_CHECK_CATEGORY', currentCheckTypeEquipKey, `세부구분3 추가: ${currentCheckTypeCategory} > ${currentCheckTypeSubCategory} > ${currentCheckTypeSubCategory2} > ${val}`);
                 renderCheckTypeSubCategory3List();
                 input.value = '';
@@ -5189,13 +5267,15 @@ function renderCheckTypeSubCategory3List() {
     });
 }
 
-function deleteCheckTypeSubCategory3(key, index) {
+async function deleteCheckTypeSubCategory3(key, index) {
     if (!checkTypeCategories3Data[key]) return;
     const catName = checkTypeCategories3Data[key][index];
-    if (!confirm(`'${catName}' 세부구분3을 삭제하시겠습니까?`)) return;
+    if (!catName) return;
+    if (!confirm(`'${catName}' 세부구분3을 삭제하시겠습니까?\n(이미 등록된 작업 이력의 구분 값은 그대로 남습니다.)`)) return;
 
-    checkTypeCategories3Data[key].splice(index, 1);
-    saveCheckTypeCategories3();
+    // [수정] 서버(check_type_category)에서 삭제
+    const ok = await saveCheckTypeCategoryOp({ op: 'delete', level: 3, check_type: currentCheckTypeCategory, d1: currentCheckTypeSubCategory, d2: currentCheckTypeSubCategory2, value: catName });
+    if (!ok) return;
     if (currentCheckTypeSubCategory3 === catName) currentCheckTypeSubCategory3 = null;
     renderCheckTypeSubCategory3List();
 }
@@ -5573,18 +5653,15 @@ function renderCheckTypeSubCategoryList() {
                 if (newCat !== cat && checkTypeCategoriesData[key].includes(newCat)) return alert('이미 존재하는 분류명입니다.');
 
                 if (newCat !== cat) {
-                    checkTypeCategoriesData[key][index] = newCat;
+                    // [수정] 서버(check_type_category)에 저장 (하위 세부 구분 2·3 줄도 함께 이름 변경)
+                    const ok = await saveCheckTypeCategoryOp({ op: 'rename', level: 1, check_type: currentCheckTypeCategory, value: cat, new_value: newCat });
+                    if (!ok) return;
 
                     // 관련 세부 항목 데이터 키 마이그레이션
                     const oldItemKey = `${key}::${cat}`;
                     const newItemKey = `${key}::${newCat}`;
 
                     if (currentCheckTypeCategory === '비정기') {
-                        if (checkTypeCategories2Data[oldItemKey]) {
-                            checkTypeCategories2Data[newItemKey] = checkTypeCategories2Data[oldItemKey];
-                            delete checkTypeCategories2Data[oldItemKey];
-                            await saveCheckTypeCategories2();
-                        }
                         let itemsModified = false;
                         Object.keys(checkTypeItemsData).forEach(itemKey => {
                             if (itemKey.startsWith(`${oldItemKey}::`)) {
@@ -5603,7 +5680,6 @@ function renderCheckTypeSubCategoryList() {
                         }
                     }
 
-                    await saveCheckTypeCategories();
                     addSystemLog('UPDATE_CHECK_CATEGORY', key.split('::')[0], `분류명 수정: ${cat} -> ${newCat}`);
 
                     if (currentCheckTypeSubCategory === cat) {
@@ -5638,8 +5714,8 @@ function renderCheckTypeSubCategoryList() {
 
             // 변경된 순서 취합 및 저장
             const newOrder = Array.from(list.children).map(child => child.dataset.sub);
-            checkTypeCategoriesData[key] = newOrder;
-            await saveCheckTypeCategories();
+            // [수정] 서버(check_type_category)에 순서 저장 (실패하면 원래 순서로 다시 표시)
+            await saveCheckTypeCategoryOp({ op: 'reorder', level: 1, check_type: currentCheckTypeCategory, order: newOrder });
 
             // UI 및 내부 index 갱신을 위해 리렌더링
             renderCheckTypeSubCategoryList();
@@ -5755,7 +5831,9 @@ function renderCheckTypeSubCategory2List() {
                 if (newCat !== cat && checkTypeCategories2Data[key].includes(newCat)) return alert('이미 존재하는 분류명입니다.');
 
                 if (newCat !== cat) {
-                    checkTypeCategories2Data[key][index] = newCat;
+                    // [수정] 서버(check_type_category)에 저장 (하위 세부 구분 3 줄도 함께 이름 변경)
+                    const ok = await saveCheckTypeCategoryOp({ op: 'rename', level: 2, check_type: currentCheckTypeCategory, d1: currentCheckTypeSubCategory, value: cat, new_value: newCat });
+                    if (!ok) return;
 
                     const oldItemKey = `${key}::${cat}`;
                     const newItemKey = `${key}::${newCat}`;
@@ -5764,7 +5842,6 @@ function renderCheckTypeSubCategory2List() {
                         delete checkTypeItemsData[oldItemKey];
                         await saveCheckTypeItems();
                     }
-                    await saveCheckTypeCategories2();
                     addSystemLog('UPDATE_CHECK_CATEGORY', key.split('::')[0], `세부구분2 수정: ${cat} -> ${newCat}`);
 
                     if (currentCheckTypeSubCategory2 === cat) {
@@ -5785,11 +5862,11 @@ function renderCheckTypeSubCategory2List() {
             if (li.classList.contains('editing')) { e.preventDefault(); return; }
             li.classList.add('dragging');
         });
-        li.addEventListener('dragend', () => {
+        li.addEventListener('dragend', async () => {
             li.classList.remove('dragging');
             const newOrder = Array.from(list.children).map(child => child.dataset.sub2);
-            checkTypeCategories2Data[key] = newOrder;
-            saveCheckTypeCategories2();
+            // [수정] 서버(check_type_category)에 순서 저장 (실패하면 원래 순서로 다시 표시)
+            await saveCheckTypeCategoryOp({ op: 'reorder', level: 2, check_type: currentCheckTypeCategory, d1: currentCheckTypeSubCategory, order: newOrder });
             renderCheckTypeSubCategory2List();
         });
 
@@ -5797,12 +5874,14 @@ function renderCheckTypeSubCategory2List() {
     });
 }
 
-window.deleteCheckTypeSubCategory2 = function (key, index) {
-    if (!confirm('이 세부구분 2를 삭제하시겠습니까?\n하위 점검 항목 데이터도 함께 연결이 끊어질 수 있습니다.')) return;
+window.deleteCheckTypeSubCategory2 = async function (key, index) {
+    const catName = (checkTypeCategories2Data[key] || [])[index];
+    if (!catName) return;
+    if (!confirm(`'${catName}' 세부구분 2를 삭제하시겠습니까?\n하위 세부 구분 3도 함께 삭제됩니다.\n(이미 등록된 작업 이력의 구분 값은 그대로 남습니다.)`)) return;
 
-    const catName = checkTypeCategories2Data[key][index];
-    checkTypeCategories2Data[key].splice(index, 1);
-    saveCheckTypeCategories2();
+    // [수정] 서버(check_type_category)에서 삭제
+    const ok = await saveCheckTypeCategoryOp({ op: 'delete', level: 2, check_type: currentCheckTypeCategory, d1: currentCheckTypeSubCategory, value: catName });
+    if (!ok) return;
     addSystemLog('DELETE_CHECK_CATEGORY', key, `세부구분2 삭제: ${catName}`);
 
     if (currentCheckTypeSubCategory2 === catName) {
@@ -5842,12 +5921,15 @@ function updateCheckTypeSubCategoryDropdown() {
     }
 }
 
-window.deleteCheckTypeSubCategory = function (key, index) {
-    if (!confirm('이 분류를 삭제하시겠습니까?\n하위 점검 항목 데이터도 함께 연결이 끊어질 수 있습니다.')) return;
+window.deleteCheckTypeSubCategory = async function (key, index) {
+    const catName = (checkTypeCategoriesData[key] || [])[index];
+    if (!catName) return;
+    const subNote = currentCheckTypeCategory === '비정기' ? '\n하위 세부 구분 2·3도 함께 삭제됩니다.' : '';
+    if (!confirm(`'${catName}' 분류를 삭제하시겠습니까?${subNote}\n(이미 등록된 작업 이력의 구분 값은 그대로 남습니다.)`)) return;
 
-    const catName = checkTypeCategoriesData[key][index];
-    checkTypeCategoriesData[key].splice(index, 1);
-    saveCheckTypeCategories();
+    // [수정] 서버(check_type_category)에서 삭제
+    const ok = await saveCheckTypeCategoryOp({ op: 'delete', level: 1, check_type: currentCheckTypeCategory, value: catName });
+    if (!ok) return;
     addSystemLog('DELETE_CHECK_CATEGORY', key, `분류 삭제: ${catName}`);
 
     if (currentCheckTypeSubCategory === catName) {
