@@ -1532,14 +1532,71 @@ async function loadHomeTroubleShares() {
 }
 window.loadHomeTroubleShares = loadHomeTroubleShares;
 
-function renderHomeTroubleShares(items) {
+// 조치 상태 필터 ('' = 전체, 'doing' = 조치중, 'done' = 완료), 사업장(그룹) 필터 ('' = 전체, 초기값은 전체 사업장)
+let homeTroubleShareItems = [];
+let homeTroubleShareStatusFilter = ['doing', 'done'].includes(localStorage.getItem('home_trouble_share_status')) ? localStorage.getItem('home_trouble_share_status') : '';
+let homeTroubleShareSiteFilter = '';
+let homeTroubleShareFilterBound = false;
+
+function isHomeTroubleShareDone(t) {
+    return t.status === '조치완료' || t.status === '기록완료';
+}
+
+function bindHomeTroubleShareFilters() {
+    if (homeTroubleShareFilterBound) return;
+    const statusSel = document.getElementById('home-trouble-share-status');
+    const siteSel = document.getElementById('home-trouble-share-site');
+    if (!statusSel || !siteSel) return;
+    homeTroubleShareFilterBound = true;
+    statusSel.addEventListener('change', () => {
+        homeTroubleShareStatusFilter = statusSel.value;
+        localStorage.setItem('home_trouble_share_status', statusSel.value);
+        renderHomeTroubleShares(homeTroubleShareItems);
+    });
+    siteSel.addEventListener('change', () => {
+        homeTroubleShareSiteFilter = siteSel.value;
+        renderHomeTroubleShares(homeTroubleShareItems);
+    });
+}
+
+function renderHomeTroubleShares(allItems) {
     const listEl = document.getElementById('home-trouble-share-list');
     if (!listEl) return;
-    const countEl = document.getElementById('home-trouble-share-count');
-    if (countEl) countEl.textContent = `(${items.length})`;
+    homeTroubleShareItems = allItems || [];
+    bindHomeTroubleShareFilters();
 
-    if (!items.length) {
+    // 사업장(그룹) 필터 옵션 갱신 (공유 목록에 있는 사업장 + 계정 사업장)
+    const accountSite = getHomeIssueAccountSite();
+    const siteSet = new Set(homeTroubleShareItems.map(t => getHomeIssueSiteGroup(t.site)).filter(Boolean));
+    if (accountSite) siteSet.add(accountSite);
+    const sites = [...siteSet].sort((a, b) => String(a).localeCompare(String(b), 'ko'));
+    if (homeTroubleShareSiteFilter && !sites.includes(homeTroubleShareSiteFilter)) homeTroubleShareSiteFilter = '';
+    const siteSel = document.getElementById('home-trouble-share-site');
+    if (siteSel) {
+        siteSel.innerHTML = '<option value="">전체 사업장</option>' +
+            sites.map(s => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join('');
+        siteSel.value = homeTroubleShareSiteFilter;
+    }
+    const statusSel = document.getElementById('home-trouble-share-status');
+    if (statusSel) statusSel.value = homeTroubleShareStatusFilter;
+
+    const items = homeTroubleShareItems.filter(t => {
+        if (homeTroubleShareSiteFilter && getHomeIssueSiteGroup(t.site) !== homeTroubleShareSiteFilter) return false;
+        if (homeTroubleShareStatusFilter === 'done' && !isHomeTroubleShareDone(t)) return false;
+        if (homeTroubleShareStatusFilter === 'doing' && isHomeTroubleShareDone(t)) return false;
+        return true;
+    });
+    const filtered = !!(homeTroubleShareSiteFilter || homeTroubleShareStatusFilter);
+
+    const countEl = document.getElementById('home-trouble-share-count');
+    if (countEl) countEl.textContent = filtered ? `(${items.length}/${homeTroubleShareItems.length})` : `(${items.length})`;
+
+    if (!homeTroubleShareItems.length) {
         listEl.innerHTML = "<li class=\"list-empty-msg\"><span>공유된 Trouble 이슈가 없습니다.</span><span class=\"home-trouble-share-empty-sub\">Trouble 상세 정보의 [📢 이슈 내부 공유]로 공유할 수 있습니다.</span></li>";
+        return;
+    }
+    if (!items.length) {
+        listEl.innerHTML = '<li class="list-empty-msg"><span>선택한 조건의 공유 이슈가 없습니다.</span></li>';
         return;
     }
 
@@ -1549,7 +1606,7 @@ function renderHomeTroubleShares(items) {
         const matched = equipmentModels.find(m => m.name === t.model || m.abbr === t.model);
         const modelName = (matched && matched.abbr) ? matched.abbr : (t.model || '-');
         const sub = t.cust_equip_name ? `[${t.cust_equip_name}]` : (t.serial ? `(${t.serial})` : '');
-        const done = t.status === '조치완료' || t.status === '기록완료';
+        const done = isHomeTroubleShareDone(t);
         const color = done ? 'var(--c-green)' : 'var(--c-orange)';
         const dateVal = String(t.occur_date || t.action_date || '').slice(0, 10) || '-';
         // [수정] 이슈 내용(트러블 상황)만 표시, 비어 있으면 'ISSUE 증상 미입력'

@@ -2,7 +2,7 @@
 {% set active_page = 'home' %}
 
 {% block extra_css %}
-<link rel="stylesheet" href="{{ url_for('SettingDAO', filename='StyleSheet/index.css') }}?v=12-ts4">
+<link rel="stylesheet" href="{{ url_for('SettingDAO', filename='StyleSheet/index.css') }}?v=13-tsf">
 <link rel="stylesheet" href="{{ url_for('SettingDAO', filename='StyleSheet/trouble_sheet.css') }}?v=49-final">
 <link rel="stylesheet" href="{{ url_for('SettingDAO', filename='StyleSheet/calendar.css') }}?v=8-t2">
 <link rel="stylesheet" href="{{ url_for('SettingDAO', filename='StyleSheet/gantt.css') }}?v=2-t2">
@@ -145,6 +145,17 @@
                                 <div class="home-trouble-share-head">
                                     <h3 class="status-group-title" title="Trouble 상세 정보에서 '이슈 내부 공유'한 이력">Trouble 이슈 공유 <span id="home-trouble-share-count" class="home-trouble-share-count"></span></h3>
                                     <a href="/trouble" class="btn-move home-trouble-share-move">Trouble 이동</a>
+                                </div>
+                                <!-- 조치 상태 / 사업장 필터 (장기 Down 설비 카드와 같은 배치) -->
+                                <div class="home-trouble-share-filters">
+                                    <select id="home-trouble-share-status" title="조치 상태 필터">
+                                        <option value="">전체 상태</option>
+                                        <option value="doing">조치중</option>
+                                        <option value="done">완료</option>
+                                    </select>
+                                    <select id="home-trouble-share-site" title="사업장 필터">
+                                        <option value="">전체 사업장</option>
+                                    </select>
                                 </div>
                                 <div class="status-list-container home-trouble-share-body">
                                     <ul id="home-trouble-share-list" class="upcoming-list"></ul>
@@ -537,7 +548,7 @@
 {% block extra_js %}
 <script src="{{ url_for('SettingDAO', filename='JavaScript/gantt.js') }}?v=2.0.0-t4"></script>
 <script src="{{ url_for('SettingDAO', filename='JavaScript/calendar.js') }}?v=1.0.5-prev"></script>
-<script src="{{ url_for('SettingDAO', filename='JavaScript/index.js') }}?v=1.2.7-etc1"></script>
+<script src="{{ url_for('SettingDAO', filename='JavaScript/index.js') }}?v=1.2.8-tsf"></script>
 <script src="{{ url_for('SettingDAO', filename='JavaScript/trouble.js') }}?v=1.9.12-final"></script>
 <script src="{{ url_for('SettingDAO', filename='JavaScript/common_setup.js') }}?v=1.2.5-t4"></script>
 <script src="{{ url_for('SettingDAO', filename='JavaScript/integ.js') }}?v=1.1.1-hist"></script>

@@ -81,10 +81,21 @@ window.setupWorkMemoStructured = function (item) {
                 <textarea data-key="${sec.key}" class="work-memo-section-input" rows="3" spellcheck="false" placeholder="${sec.label} 입력"></textarea>
             </div>`).join('');
         memoInput.parentNode.insertBefore(box, memoInput);
+        // [추가] 증상/원인/조치사항 칸은 스크롤 없이 내용 길이에 맞춰 높이 자동 조절
+        box.addEventListener('input', (e) => {
+            if (e.target && e.target.matches('textarea[data-key]')) window.autoSizeWorkMemoInput(e.target);
+        });
+        // 창이 열리거나(숨김 → 표시) 너비가 바뀌면 다시 맞춤
+        if (typeof ResizeObserver === 'function') {
+            const ro = new ResizeObserver(() => window.autoSizeWorkMemoInputs());
+            ro.observe(box);
+            ro.observe(memoInput);
+        }
         // 메모 칸이 잠기면(완료 후 보기 등) 증상/원인/조치사항 칸도 함께 잠금
         new MutationObserver(() => {
             box.querySelectorAll('textarea').forEach(t => { t.disabled = memoInput.disabled; });
             syncMemoHeadBtns(); // [추가] 완료(잠금) 시 전체 지움·전환 버튼 숨김
+            window.autoSizeWorkMemoInputs(); // [추가] 완료(잠금) 시 메모 칸도 내용 높이에 맞춤
         }).observe(memoInput, { attributes: true, attributeFilter: ['disabled'] });
     }
 
@@ -159,6 +170,28 @@ window.setupWorkMemoStructured = function (item) {
     else if (it.type === '비정기') applyMode(true);
     else applyMode(pref === 'structured');
     syncMemoHeadBtns();
+    window.autoSizeWorkMemoInputs();
+    requestAnimationFrame(() => window.autoSizeWorkMemoInputs());
+};
+
+// [추가] 증상/원인/조치사항 칸 높이를 내용에 맞춤 (화면에 보이지 않을 때는 건너뜀)
+window.autoSizeWorkMemoInput = function (t) {
+    if (!t || !t.offsetParent) return;
+    t.style.height = 'auto';
+    const border = t.offsetHeight - t.clientHeight;
+    t.style.height = `${t.scrollHeight + border}px`;
+};
+window.autoSizeWorkMemoInputs = function () {
+    const box = document.getElementById('detail-work-memo-structured');
+    if (box && box.style.display !== 'none') {
+        box.querySelectorAll('textarea[data-key]').forEach(t => window.autoSizeWorkMemoInput(t));
+    }
+    // [추가] 완료 처리된 작업(메모 칸 잠김)은 메모 칸도 스크롤 없이 내용에 맞춰 늘어남, 편집 중에는 기존 고정 높이
+    const memoInput = document.getElementById('detail-work-memo');
+    if (memoInput) {
+        if (memoInput.disabled) window.autoSizeWorkMemoInput(memoInput);
+        else memoInput.style.height = '';
+    }
 };
 
 window.restoreTaskSearchModal = function () {

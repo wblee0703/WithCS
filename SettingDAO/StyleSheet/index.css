@@ -1422,6 +1422,32 @@ body.role-user #event-detail-modal button[style*="display: inline-block"] {
     text-decoration: none;
 }
 
+/* 조치 상태 / 사업장 필터 줄 (장기 Down 설비 카드 필터와 같은 모양) */
+.home-trouble-share-filters {
+    margin: -9px 0;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    align-self: stretch;
+    box-sizing: border-box;
+}
+
+.home-trouble-share-filters select {
+    font-size: 13px;
+    padding: 4px 8px;
+    min-height: 28px;
+    border: 1px solid var(--c-border, #ccc);
+    border-radius: 4px;
+    background: var(--c-bg, #fff);
+    color: var(--c-text);
+    cursor: pointer;
+}
+
+#home-trouble-share-site {
+    max-width: 50%;
+}
+
 .home-trouble-share-body {
     flex: 1;
     min-height: 0;

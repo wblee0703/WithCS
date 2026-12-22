@@ -1975,6 +1975,16 @@ input[type="date"]::-webkit-datetime-edit-year {
     box-sizing: border-box;
     font-family: inherit;
 }
+/* [추가] 작업 상세 정보 / 추가 작업 상세 정보: 증상/원인/조치사항 칸은 스크롤 없이 내용에 맞춰 늘어남 (JS 자동 높이) */
+#detail-work-memo-structured .work-memo-section-input,
+#detail-work-memo:disabled {
+    overflow-y: hidden;
+    resize: none;
+}
+/* 공통 textarea { flex: 1 } 때문에 세로 flex 안에서 높이(height)가 무시되므로 해제 */
+#detail-work-memo-structured .work-memo-section-input {
+    flex: none !important;
+}
 
 /* [추가] 작업 상세 정보: Tracking 등록 옆 [Trouble 등록] (Tracking 등록과 같은 모양, 빨간 테두리) */
 #detail-issue-share-wrapper {
