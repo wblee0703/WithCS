@@ -156,6 +156,12 @@ svg.edu-ic { width: 15px; height: 15px; flex: none; }
 /* 플레이어 */
 .edu-stage { display: flex; flex-direction: column; gap: 12px; min-height: 0; min-width: 0; }
 .edu-player { flex: 1; min-height: 220px; display: flex; flex-direction: column; overflow: hidden; background: #010409; }
+/* [추가] 영상 영역은 화이트 모드에서도 검은 바탕이므로 안의 글자·테두리는 항상 흰색 계열 */
+.edu-player {
+    --edu-text: #e6edf3;
+    --edu-sub: #9da7b3;
+    --edu-border: #30363d;
+}
 .edu-player-top { display: flex; align-items: center; gap: 10px; padding: 9px 14px; border-bottom: 1px solid var(--edu-border); color: var(--edu-text); font-weight: 600; font-size: 13px; }
 .edu-player-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .edu-player-body { position: relative; flex: 1; min-height: 0; background: #000; }
