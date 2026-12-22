@@ -759,11 +759,26 @@
         if (S.modelId == null) return;
         const r = await modal({
             title: `새 교육 영상 등록 — ${catName(S.cat)}`, ok: "등록하기", closeX: true,
-            body: field("제목 *", '<input type="text" name="title" maxlength="300" placeholder="예) 1강. 설비 개요 및 안전 수칙">') +
+            // [수정] 영상 파일을 맨 위에 두고, 파일을 고르면 확장자를 뺀 파일 이름을 제목에 자동 입력
+            body: field("영상 파일 *", `<input type="file" name="file" accept="${(S.limits ? S.limits.video_exts.join(",") : "video/*")}">`) + limitHint("videos") +
+                field("제목 *", '<input type="text" name="title" maxlength="300" placeholder="예) 1강. 설비 개요 및 안전 수칙">') +
                 field("설명", '<textarea name="desc" maxlength="5000"></textarea>', true) +
                 field("작성자", `<input type="text" name="author" maxlength="100" value="${esc(S.userName)}">`) +
-                field("언어", langOptions()) +
-                field("영상 파일 *", `<input type="file" name="file" accept="${(S.limits ? S.limits.video_exts.join(",") : "video/*")}">`) + limitHint("videos") + UPLOAD_BOX,
+                field("언어", langOptions()) + UPLOAD_BOX,
+            onOpen: (dlg) => {
+                const form = dlg.querySelector("form") || $("edu-modal-form");
+                const fileEl = form.elements.file, titleEl = form.elements.title;
+                let autoTitle = "";
+                fileEl.addEventListener("change", () => {
+                    const file = fileEl.files[0];
+                    if (!file) return;
+                    // 직접 입력한 제목은 덮어쓰지 않음 (비어 있거나 이전에 자동으로 넣은 제목일 때만 바꿈)
+                    const cur = titleEl.value.trim();
+                    if (cur && cur !== autoTitle) return;
+                    autoTitle = file.name.replace(/\.[^.\\/]+$/, "").trim().slice(0, 300);
+                    titleEl.value = autoTitle;
+                });
+            },
             onOk: async (f) => {
                 if (!f.title.value.trim()) throw new Error("제목을 입력하세요.");
                 const file = f.file.files[0];
