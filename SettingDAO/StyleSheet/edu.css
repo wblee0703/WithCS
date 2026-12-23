@@ -164,6 +164,17 @@ svg.edu-ic { width: 15px; height: 15px; flex: none; }
 }
 .edu-player-top { display: flex; align-items: center; gap: 10px; padding: 9px 14px; border-bottom: 1px solid var(--edu-border); color: var(--edu-text); font-weight: 600; font-size: 13px; }
 .edu-player-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+/* [추가] 재생 속도 조절 (상단 줄 오른쪽 끝) */
+.edu-speed { margin-left: auto; flex: none; display: inline-flex; align-items: center; gap: 4px; }
+.edu-speed button {
+    width: 26px; height: 26px; padding: 0; border-radius: 6px; cursor: pointer; font-family: inherit;
+    font-size: 16px; font-weight: 700; line-height: 1;
+    background: transparent; border: 1px solid var(--edu-border); color: var(--edu-text);
+    -webkit-tap-highlight-color: transparent; touch-action: manipulation;
+}
+.edu-speed button:hover:not(:disabled) { border-color: var(--edu-sub); background: rgba(255, 255, 255, .08); }
+.edu-speed button:disabled { opacity: .35; cursor: default; }
+#edu-speed-val { min-width: 38px; text-align: center; font-size: 13px; font-weight: 700; color: var(--edu-text); font-variant-numeric: tabular-nums; }
 .edu-player-body { position: relative; flex: 1; min-height: 0; background: #000; }
 .edu-player-body video { position: absolute; inset: 0; width: 100%; height: 100%; background: #000; }
 .edu-player-placeholder {

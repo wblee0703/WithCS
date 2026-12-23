@@ -1021,6 +1021,32 @@
             }, 0);
         });
 
+        // [추가] 재생 속도: 0.1 단위, 0.8 ~ 1.2 (선택값은 브라우저에 저장, 영상을 바꿔도 유지)
+        const SPEED_MIN = 0.8, SPEED_MAX = 1.2;
+        const clampSpeed = (r) => Math.min(SPEED_MAX, Math.max(SPEED_MIN, Math.round((Number(r) || 1) * 10) / 10));
+        let speed = clampSpeed(localStorage.getItem("edu_play_speed") || 1);
+        const applySpeed = () => {
+            video.defaultPlaybackRate = speed;
+            if (video.playbackRate !== speed) video.playbackRate = speed;
+            $("edu-speed-val").textContent = `${speed.toFixed(1)}x`;
+            $("edu-speed-down").disabled = speed <= SPEED_MIN;
+            $("edu-speed-up").disabled = speed >= SPEED_MAX;
+        };
+        const setSpeed = (r) => {
+            speed = clampSpeed(r);
+            try { localStorage.setItem("edu_play_speed", String(speed)); } catch (e) { }
+            applySpeed();
+        };
+        $("edu-speed-down").addEventListener("click", () => setSpeed(speed - 0.1));
+        $("edu-speed-up").addEventListener("click", () => setSpeed(speed + 0.1));
+        // 새 영상을 불러오면 브라우저가 속도를 1로 되돌리므로 다시 적용
+        video.addEventListener("loadedmetadata", applySpeed);
+        // 브라우저 자체 메뉴로 범위 밖 속도를 고르면 범위 안으로 맞춤
+        video.addEventListener("ratechange", () => {
+            if (video.playbackRate !== speed) setSpeed(video.playbackRate);
+        });
+        applySpeed();
+
         // 재생 중 임시 주소가 만료되면(클라우드 저장소) 새 주소를 받아 보던 위치부터 이어서 재생
         video.addEventListener("timeupdate", () => { if (video.currentTime > 0) P.lastTime = video.currentTime; });
         video.addEventListener("play", () => { P.wantPlay = true; });

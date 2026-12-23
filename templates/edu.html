@@ -4,7 +4,7 @@
 {% block title %}EDU - WITH ON{% endblock %}
 
 {% block extra_css %}
-<link rel="stylesheet" href="{{ url_for('SettingDAO', filename='StyleSheet/edu.css') }}?v=1.3.5-plw">
+<link rel="stylesheet" href="{{ url_for('SettingDAO', filename='StyleSheet/edu.css') }}?v=1.3.6-speed">
 {% endblock %}
 
 {% block content %}
@@ -92,6 +92,12 @@
                         <div class="edu-player-top">
                             <span class="edu-chip edu-chip-dark" id="edu-player-badge">대기</span>
                             <span class="edu-player-title" id="edu-player-title">영상을 선택해 주세요</span>
+                            <!-- 재생 속도 (0.8 ~ 1.2, 0.1 단위) -->
+                            <div class="edu-speed" title="재생 속도 (0.8 ~ 1.2배)">
+                                <button type="button" id="edu-speed-down" aria-label="재생 속도 낮추기">−</button>
+                                <span id="edu-speed-val">1.0x</span>
+                                <button type="button" id="edu-speed-up" aria-label="재생 속도 높이기">+</button>
+                            </div>
                         </div>
                         <div class="edu-player-body">
                             <video id="edu-video" controls preload="metadata" playsinline webkit-playsinline controlslist="nodownload" hidden></video>
@@ -131,5 +137,5 @@
 {% endblock %}
 
 {% block extra_js %}
-<script src="{{ url_for('SettingDAO', filename='JavaScript/edu.js') }}?v=1.3.4-ftitle"></script>
+<script src="{{ url_for('SettingDAO', filename='JavaScript/edu.js') }}?v=1.3.5-speed"></script>
 {% endblock %}
